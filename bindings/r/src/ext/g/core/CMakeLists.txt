@@ -218,6 +218,12 @@ if(GEOZL_BUILD_FULL)
         target_compile_definitions(geozl PUBLIC GEOZL_STATIC)
     endif()
     target_compile_options(geozl PRIVATE ${GEOZL_WARN} ${GEOZL_FP})
+    # OpenZL compiles itself with -g even in Release. Keep that debug info out of
+    # the shipped library; RelWithDebInfo builds keep it.
+    if(GEOZL_LIB_TYPE STREQUAL "SHARED"
+       AND NOT CMAKE_C_COMPILER_FRONTEND_VARIANT STREQUAL "MSVC")
+        target_link_options(geozl PRIVATE $<$<CONFIG:Release,MinSizeRel>:LINKER:-S>)
+    endif()
     if(GEOZL_BUILD_GPU)
         find_package(Threads REQUIRED)
         target_sources(geozl PRIVATE

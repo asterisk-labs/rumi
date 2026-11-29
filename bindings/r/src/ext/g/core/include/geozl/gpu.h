@@ -73,9 +73,9 @@ GEOZL_API void geozl_gpu_destroy(GeozlGpu *gpu);
 // Decodes frames and runs copies of sampleBytes samples into target, which
 // must be aligned to the sample size. Every frame must decode to numeric
 // elements of elementBytes or of whole samples, so elementBytes divides
-// sampleBytes. When elementBytes equals sampleBytes and is 1 or 2, the direct
-// id/planar pfor and lanes recipes can decode on the device when the frame has
-// one chunk. Other graphs, including frames with multiple chunks, decode
+// sampleBytes. When elementBytes equals sampleBytes, the direct id/planar pfor
+// recipes for 1 or 2 bytes and the lanes recipes for 1, 2 or 4 bytes can decode
+// on the device when the frame has one chunk. Other graphs, including frames with multiple chunks, decode
 // completely into host staging before their samples are copied to the device.
 // Copies address at most 2^32 samples of the target and each route source.
 // The source limit depends on the route; an earlier CUDA failure may be

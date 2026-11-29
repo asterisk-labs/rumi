@@ -6,9 +6,10 @@ Notable user-visible changes are recorded here.
 
 ### Changed
 
-- Rumi now builds with GeoZL 0.34.1 and Karu 0.5.1, both under the BSD
-  3-Clause License. Karu 0.5 adds parallel downloads and reuses S3 regions
-  and DNS lookups across reads.
+- Rumi now builds with GeoZL 0.35.0 and Karu 0.5.1, both under the BSD
+  3-Clause License. On CUDA and Metal, `float32`, `int32` and `uint32`
+  frames written with `lanes` now decode on the device. Karu 0.5 adds
+  parallel downloads and reuses S3 regions and DNS lookups across reads.
 - Release builds of `librumi` leave out the debug information that OpenZL
   compiles in, so wheels and archives are much smaller. `RelWithDebInfo`
   builds keep it.
