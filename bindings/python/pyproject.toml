@@ -8,7 +8,7 @@ name            = "rumi-eo"
 dynamic         = ["version"]
 description     = "Stateless raster storage for AI4EO."
 readme          = "README.md"
-license         = { text = "GPL-3.0-only" }
+license         = { text = "BSD-3-Clause" }
 requires-python = ">=3.11"
 
 authors = [
@@ -24,7 +24,7 @@ classifiers = [
     "Development Status :: 4 - Beta",
     "Intended Audience :: Developers",
     "Intended Audience :: Science/Research",
-    "License :: OSI Approved :: GNU General Public License v3 (GPLv3)",
+    "License :: OSI Approved :: BSD License",
     "Operating System :: MacOS",
     "Operating System :: POSIX :: Linux",
     "Programming Language :: C++",

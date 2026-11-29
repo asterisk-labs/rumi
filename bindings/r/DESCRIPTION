@@ -1,7 +1,7 @@
 Package: rumi
 Type: Package
 Title: Raster Storage for AI4EO
-Version: 0.32.0
+Version: 0.32.1
 Authors@R: c(
     person("Cesar", "Aybar", email = "cesar@asterisk.coop",
            role = c("aut", "cre")),
@@ -10,7 +10,7 @@ Author: Cesar Aybar [aut, cre], Asterisk Labs [cph]
 Maintainer: Cesar Aybar <cesar@asterisk.coop>
 Description: Writes Rumi Image and Cube files and reads selected windows,
     bands and time steps through the native Rumi library.
-License: GPL-3
+License: BSD_3_clause + file LICENSE
 URL: https://github.com/asterisk-labs/rumi
 BugReports: https://github.com/asterisk-labs/rumi/issues
 Encoding: UTF-8

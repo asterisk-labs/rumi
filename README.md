@@ -7,7 +7,7 @@
     <a href="https://github.com/asterisk-labs/rumi/actions/workflows/ci.yml"><img src="https://github.com/asterisk-labs/rumi/actions/workflows/ci.yml/badge.svg" alt="CI"/></a>
     <a href="https://pypi.org/project/rumi-eo/"><img src="https://img.shields.io/pypi/v/rumi-eo?color=2b8a3e&style=flat-square" alt="PyPI"/></a>
     <img src="https://img.shields.io/badge/platform-Linux%20%7C%20macOS-0078D6?style=flat-square" alt="Linux and macOS"/>
-    <a href="#license"><img src="https://img.shields.io/badge/license-GPLv3-2b8a3e?style=flat-square" alt="GPLv3"/></a>
+    <a href="#license"><img src="https://img.shields.io/badge/license-BSD--3--Clause-2b8a3e?style=flat-square" alt="BSD 3-Clause license"/></a>
   </p>
   <p><i>rumi is the Quechua word for stone.</i></p>
 </div>
@@ -100,7 +100,7 @@ make help       # C++ tests, R, Julia, fuzzing and docs
 
 ## License
 
-GPL-3.0. See [`LICENSE`](LICENSE).
+BSD 3-Clause. See [`LICENSE`](LICENSE).
 
 <div align="center">
   <br>

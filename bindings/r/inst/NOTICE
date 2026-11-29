@@ -1,6 +1,6 @@
 RUMI
 Copyright (c) 2026, Asterisk Labs
-Licensed under the GNU General Public License version 3, see licenses/LICENSE.GPL-3.
+Licensed under the BSD 3-Clause License, see licenses/LICENSE.BSD-3.
 
 `librumi` statically links:
 

@@ -88,12 +88,12 @@ def sync(package: Path) -> None:
     marker = "see LICENSE."
     if notice.count(marker) != 1:
         raise ValueError("NOTICE must identify Rumi's LICENSE exactly once")
-    notice = notice.replace(marker, "see licenses/LICENSE.GPL-3.", 1)
+    notice = notice.replace(marker, "see licenses/LICENSE.BSD-3.", 1)
     (package / "inst" / "NOTICE").write_text(notice, newline="\n")
     licenses = package / "inst" / "licenses"
     shutil.rmtree(licenses, ignore_errors=True)
     shutil.copytree(ROOT / "licenses", licenses)
-    shutil.copy2(ROOT / "LICENSE", licenses / "LICENSE.GPL-3")
+    shutil.copy2(ROOT / "LICENSE", licenses / "LICENSE.BSD-3")
 
 
 def fingerprints(root: Path) -> dict[str, tuple[str, str]]:

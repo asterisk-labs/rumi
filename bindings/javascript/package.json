@@ -1,6 +1,6 @@
 {
   "name": "@asterisk-labs/rumi",
-  "version": "0.32.0",
+  "version": "0.32.1",
   "description": "Range-based Rumi Image and Cube reader for browsers and Node.js",
   "repository": {
     "type": "git",
@@ -45,5 +45,5 @@
     "raster",
     "rumi"
   ],
-  "license": "GPL-3.0-only"
+  "license": "BSD-3-Clause"
 }

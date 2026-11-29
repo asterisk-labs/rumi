@@ -4,6 +4,13 @@ Notable user-visible changes are recorded here.
 
 ## [Unreleased]
 
+## [0.32.1] - 2026-11-29
+
+### Changed
+
+- Rumi is now licensed under the BSD 3-Clause License, like GeoZL and OpenZL.
+  Earlier releases remain under the GPL-3.0.
+
 ## [0.32.0] - 2026-11-22
 
 ### Breaking
@@ -827,7 +834,8 @@ Notable user-visible changes are recorded here.
 - Reads use positional I/O and validate payload bounds before allocation.
 - Release wheels target Linux x86-64 and macOS arm64.
 
-[Unreleased]: https://github.com/asterisk-labs/rumi/compare/v0.32.0...HEAD
+[Unreleased]: https://github.com/asterisk-labs/rumi/compare/v0.32.1...HEAD
+[0.32.1]: https://github.com/asterisk-labs/rumi/compare/v0.32.0...v0.32.1
 [0.32.0]: https://github.com/asterisk-labs/rumi/compare/v0.31.0...v0.32.0
 [0.31.0]: https://github.com/asterisk-labs/rumi/compare/v0.30.0...v0.31.0
 [0.30.0]: https://github.com/asterisk-labs/rumi/compare/v0.29.0...v0.30.0

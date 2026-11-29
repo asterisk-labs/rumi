@@ -3,7 +3,7 @@
 - Specification 1.0.0
 - Status Stable
 - Date 2026-11-15
-- License GPLv3
+- License BSD-3-Clause
 
 rumi is stateless raster storage for AI4EO. Its GeoTIFF-inspired format stores
 compressed raster tensors with up to four dimensions. A file contains either an
