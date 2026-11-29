@@ -178,6 +178,11 @@ if(RUMI_BUILD_SHARED_LIB OR RUMI_BUILD_STATIC_LIB)
             set_property(TARGET rumi APPEND PROPERTY
                 LINK_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/rumi.map")
         endif()
+        # GeoZL brings OpenZL, which compiles itself with -g even in Release.
+        # Keep that debug info out of the shipped library.
+        if(NOT MSVC)
+            target_link_options(rumi PRIVATE $<$<CONFIG:Release,MinSizeRel>:LINKER:-S>)
+        endif()
         set_target_properties(rumi PROPERTIES
             VERSION   ${PROJECT_VERSION}
             SOVERSION ${RUMI_API_VERSION}

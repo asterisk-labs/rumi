@@ -4,6 +4,12 @@ Notable user-visible changes are recorded here.
 
 ## [Unreleased]
 
+### Changed
+
+- Release builds of `librumi` leave out the debug information that OpenZL
+  compiles in, so wheels and archives are much smaller. `RelWithDebInfo`
+  builds keep it.
+
 ## [0.32.1] - 2026-11-29
 
 ### Changed
