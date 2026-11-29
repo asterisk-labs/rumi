@@ -187,6 +187,8 @@ cmake --build core/build-asan && ctest --test-dir core/build-asan --output-on-fa
   `CHANGELOG.md`; update `This skill describes **rumi X.Y.Z**` in `SKILL.md`; run
   `python tools/check_release.py`; commit (`Prepare Rumi X.Y.Z`), tag `vX.Y.Z` and push the
   tag.
+- `tools/check_dependencies.py` fails CI and the release unless `extern/geozl` and
+  `extern/karu` are the latest GeoZL and Karu releases on GitHub. Bump them first.
 - `git config core.hooksPath .githooks` enables a pre-commit hook that runs
   `check_release.py` whenever `VERSION`, `CHANGELOG.md`, `pyproject.toml` or
   `extern/geozl` is staged.

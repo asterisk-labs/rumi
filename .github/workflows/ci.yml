@@ -288,6 +288,11 @@ jobs:
       - name: Check release metadata
         if: matrix.python == '3.12'
         run: python tools/check_release.py
+      - name: Check GeoZL and Karu are their latest releases
+        if: matrix.python == '3.12'
+        run: python tools/check_dependencies.py
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
       - name: Install build and test dependencies
         run: |
           python -m pip install --upgrade pip cmake ninja

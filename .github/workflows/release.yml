@@ -35,6 +35,10 @@ jobs:
           fi
           python tools/check_release.py "${args[@]}"
           echo "version=$(tr -d '[:space:]' < VERSION)" >> "$GITHUB_OUTPUT"
+      - name: Check GeoZL and Karu are their latest releases
+        run: python tools/check_dependencies.py
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
 
   build-npm:
     name: npm package
