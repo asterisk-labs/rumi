@@ -1,6 +1,6 @@
 # Debugging
 
-Messages below describe rumi 0.32.1 (GeoZL 0.35.0).
+Messages below describe rumi 0.33.0 (GeoZL 0.35.0).
 Numeric values inside them vary; match on the text. Pattern messages are in
 `patterns.md` section 7 and `time=` messages in `writing.md` section 6.
 
