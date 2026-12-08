@@ -4,6 +4,10 @@ Notable user-visible changes are recorded here.
 
 ## [Unreleased]
 
+### Added
+
+- Python 3.15 is supported, so the Python package covers 3.11 to 3.15.
+
 ## [0.33.0] - 2026-11-29
 
 ### Changed
