@@ -10,7 +10,7 @@ Licensed under the BSD 3-Clause License, see LICENSE.
   pdqsort, in OpenZL      zlib             licenses/LICENSE.pdqsort
   Zstandard 1.5.7         BSD 3-Clause     licenses/LICENSE.Zstandard
   LZ4 1.10.0 (lib only)   BSD 2-Clause     licenses/LICENSE.LZ4
-  Karu 0.5.1              BSD 3-Clause     licenses/LICENSE.Karu
+  Karu 0.6.2              BSD 3-Clause     licenses/LICENSE.Karu
 
 Rumi's bundled DLPack header is based on DLPack 1.3 and adapted under
 Apache 2.0; see licenses/LICENSE.DLPack.
