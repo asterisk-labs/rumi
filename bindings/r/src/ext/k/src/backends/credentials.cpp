@@ -608,13 +608,10 @@ std::optional<std::int64_t> iso8601_epoch(std::string_view text) {
     return static_cast<std::int64_t>(os::timegm(utc));
 }
 
-std::expected<IniFile, RequestError> read_ini(const std::string& path, std::string_view purpose) {
-    auto contents = read_text_file(path, purpose);
-    if (!contents)
-        return std::unexpected(contents.error());
+IniFile parse_ini(std::string_view contents) {
     IniFile result;
     std::string section;
-    std::istringstream lines(*contents);
+    std::istringstream lines{std::string(contents)};
     std::string line;
     while (std::getline(lines, line)) {
         line = trim(std::move(line));
@@ -630,6 +627,13 @@ std::expected<IniFile, RequestError> read_ini(const std::string& path, std::stri
         result[section][lower(trim(line.substr(0, separator)))] = trim(line.substr(separator + 1));
     }
     return result;
+}
+
+std::expected<IniFile, RequestError> read_ini(const std::string& path, std::string_view purpose) {
+    auto contents = read_text_file(path, purpose);
+    if (!contents)
+        return std::unexpected(contents.error());
+    return parse_ini(*contents);
 }
 
 std::string range_header(std::uint64_t first, std::uint64_t length) {

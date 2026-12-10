@@ -74,6 +74,7 @@ oauth_token(std::string_view source, const std::string& url, const std::string& 
 [[nodiscard]] std::string date_utc(std::time_t now, const char* format);
 [[nodiscard]] std::string rfc7231_date(std::time_t now);
 [[nodiscard]] std::optional<std::int64_t> iso8601_epoch(std::string_view text);
+[[nodiscard]] IniFile parse_ini(std::string_view contents);
 [[nodiscard]] std::expected<IniFile, RequestError> read_ini(const std::string& path,
                                                             std::string_view purpose);
 [[nodiscard]] std::string range_header(std::uint64_t first, std::uint64_t length);

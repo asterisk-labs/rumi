@@ -89,6 +89,52 @@ std::string s3_region(std::string_view body) {
                                          : std::string(body.substr(begin, end - begin));
 }
 
+namespace {
+
+bool parse_u64(std::string_view text, std::uint64_t& value) noexcept {
+    const auto result = std::from_chars(text.data(), text.data() + text.size(), value);
+    return result.ec == std::errc{} && result.ptr == text.data() + text.size();
+}
+
+} // namespace
+
+bool parse_content_range(std::string_view value, std::uint64_t& first, std::uint64_t& last,
+                         std::uint64_t& total, bool& have_total) noexcept {
+    constexpr std::string_view prefix = "bytes ";
+    if (!value.starts_with(prefix))
+        return false;
+    value.remove_prefix(prefix.size());
+    const auto dash = value.find('-');
+    const auto slash = value.find('/');
+    if (dash == std::string_view::npos || slash == std::string_view::npos || dash == 0 ||
+        dash > slash) {
+        return false;
+    }
+    if (!parse_u64(value.substr(0, dash), first) ||
+        !parse_u64(value.substr(dash + 1, slash - dash - 1), last) || last < first) {
+        return false;
+    }
+    const std::string_view total_text = value.substr(slash + 1);
+    have_total = total_text != "*";
+    if (have_total && (!parse_u64(total_text, total) || total == 0 || last >= total))
+        return false;
+    return !total_text.empty();
+}
+
+bool parse_unsatisfied_content_range(std::string_view value, std::uint64_t& total) noexcept {
+    constexpr std::string_view prefix = "bytes */";
+    return value.starts_with(prefix) && parse_u64(value.substr(prefix.size()), total);
+}
+
+bool is_strong_etag(std::string_view value) noexcept {
+    if (value.size() < 2 || value.front() != '"' || value.back() != '"')
+        return false;
+    value.remove_prefix(1);
+    value.remove_suffix(1);
+    return std::ranges::all_of(value,
+                               [](unsigned char c) { return c >= 0x21 && c != '"' && c != 0x7f; });
+}
+
 bool credentials_expired(Backend backend, long status, std::string_view body) noexcept {
     if (status == 401 &&
         (backend == Backend::Gcs || backend == Backend::Azure || backend == Backend::Source)) {

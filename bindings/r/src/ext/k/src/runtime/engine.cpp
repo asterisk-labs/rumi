@@ -16,7 +16,6 @@
 #include <cassert>
 #include <chrono>
 #include <cstring>
-#include <filesystem>
 #include <future>
 #include <random>
 #include <stdexcept>
@@ -129,10 +128,9 @@ karu_status read_file(os::File& file, const Resolved& resolved, std::uint64_t fi
 
 karu_status read_file_ends(const Resolved& resolved, std::span<std::byte> head,
                            std::span<std::byte> tail, std::uint64_t& size) {
-    std::error_code error;
-    const auto total = std::filesystem::file_size(os::path_from_utf8(resolved.target), error);
-    if (error) {
-        set_error(concat(resolved.target, ": ", error.message()));
+    const auto total = os::file_size(resolved.target);
+    if (!total) {
+        set_error(concat(resolved.target, ": ", total.error().message()));
         return KARU_ERR_IO;
     }
     os::File file;
@@ -140,7 +138,7 @@ karu_status read_file_ends(const Resolved& resolved, std::span<std::byte> head,
         set_error(concat(resolved.target, ": ", opened.message()));
         return KARU_ERR_IO;
     }
-    const std::uint64_t visible = visible_size(resolved, total);
+    const std::uint64_t visible = visible_size(resolved, *total);
     const std::size_t tail_length = at_most(tail.size(), visible);
     karu_status status = read_file(file, resolved, resolved.window_offset,
                                    head.first(at_most(head.size(), visible)));
@@ -1147,13 +1145,12 @@ karu_status Engine::object_info(const Locator& locator, std::uint64_t& size, std
     etag.clear();
 
     if (resolved.backend == Backend::File) {
-        std::error_code error;
-        const auto total = std::filesystem::file_size(os::path_from_utf8(resolved.target), error);
-        if (error) {
-            set_error(concat(resolved.target, ": ", error.message()));
+        const auto total = os::file_size(resolved.target);
+        if (!total) {
+            set_error(concat(resolved.target, ": ", total.error().message()));
             return KARU_ERR_IO;
         }
-        size = visible_size(resolved, total);
+        size = visible_size(resolved, *total);
         return KARU_OK;
     }
 

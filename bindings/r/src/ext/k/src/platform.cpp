@@ -57,6 +57,38 @@ std::filesystem::path path_from_utf8(std::string_view utf8) {
         std::u8string(reinterpret_cast<const char8_t*>(utf8.data()), utf8.size()));
 }
 
+std::filesystem::path long_path(const std::filesystem::path& path) {
+#ifdef _WIN32
+    // CreateDirectoryW stops 12 characters short of MAX_PATH, so this starts there.
+    // The prefix also turns off Win32 path normalization, which absolute() has
+    // already done: the result has backslashes and no . or .. components.
+    constexpr std::size_t LIMIT = MAX_PATH - 12;
+    std::error_code error;
+    const std::filesystem::path full = std::filesystem::absolute(path, error);
+    if (error)
+        return path;
+    const std::wstring& text = full.native();
+    if (text.size() < LIMIT || text.starts_with(LR"(\\?\)") || text.starts_with(LR"(\\.\)"))
+        return path;
+    if (text.starts_with(LR"(\\)"))
+        return std::filesystem::path(LR"(\\?\UNC\)" + text.substr(2));
+    return std::filesystem::path(LR"(\\?\)" + text);
+#else
+    return path;
+#endif
+}
+
+std::expected<std::uint64_t, std::error_code> file_size(std::string_view utf8_path) {
+    const auto path = checked_path(utf8_path);
+    if (!path)
+        return std::unexpected(path.error());
+    std::error_code error;
+    const std::uintmax_t size = std::filesystem::file_size(long_path(*path), error);
+    if (error)
+        return std::unexpected(error);
+    return static_cast<std::uint64_t>(size);
+}
+
 bool hard_links_unavailable(int error) noexcept {
 #ifdef _WIN32
     static_cast<void>(error);
@@ -83,7 +115,7 @@ std::error_code File::open(std::string_view utf8_path) {
     if (!path)
         return path.error();
 #ifdef _WIN32
-    fd_ = ::_wopen(path->c_str(), _O_RDONLY | _O_BINARY | _O_NOINHERIT);
+    fd_ = ::_wopen(long_path(*path).c_str(), _O_RDONLY | _O_BINARY | _O_NOINHERIT);
 #else
     fd_ = ::open(path->c_str(), O_RDONLY | O_CLOEXEC);
 #endif
@@ -129,7 +161,7 @@ OutputFile::~OutputFile() {
     static_cast<void>(close());
     if (!temporary_.empty()) {
         std::error_code ignored;
-        std::filesystem::remove(temporary_, ignored);
+        std::filesystem::remove(long_path(temporary_), ignored);
     }
 }
 
@@ -146,7 +178,7 @@ std::error_code OutputFile::create_near(std::string_view utf8_destination, bool 
     if (!overwrite) {
         std::error_code exists_error;
         const std::filesystem::file_status destination_status =
-            std::filesystem::symlink_status(destination_, exists_error);
+            std::filesystem::symlink_status(long_path(destination_), exists_error);
         if (exists_error && exists_error != std::errc::no_such_file_or_directory)
             return exists_error;
         if (!exists_error && std::filesystem::exists(destination_status))
@@ -159,7 +191,7 @@ std::error_code OutputFile::create_near(std::string_view utf8_destination, bool 
         temporary_ += ".karu.part." + std::to_string(pid()) + "." +
                       std::to_string(next.fetch_add(1, std::memory_order_relaxed));
 #ifdef _WIN32
-        errno_t error = ::_wsopen_s(&fd_, temporary_.c_str(),
+        errno_t error = ::_wsopen_s(&fd_, long_path(temporary_).c_str(),
                                     _O_WRONLY | _O_CREAT | _O_EXCL | _O_BINARY | _O_NOINHERIT,
                                     _SH_DENYNO, _S_IREAD | _S_IWRITE);
         if (error == 0)
@@ -255,7 +287,7 @@ std::error_code OutputFile::publish(bool overwrite) {
         return std::make_error_code(std::errc::bad_file_descriptor);
 #ifdef _WIN32
     const DWORD flags = overwrite ? MOVEFILE_REPLACE_EXISTING : 0;
-    if (!::MoveFileExW(temporary_.c_str(), destination_.c_str(), flags))
+    if (!::MoveFileExW(long_path(temporary_).c_str(), long_path(destination_).c_str(), flags))
         return {static_cast<int>(::GetLastError()), std::system_category()};
 #else
     if (overwrite) {

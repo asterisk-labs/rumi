@@ -139,39 +139,6 @@ bool blocks_redirect(std::string_view line, long status, const HttpRequestOption
     return !same_origin_redirect(original_url, header_value(line, "location:"));
 }
 
-bool parse_u64(std::string_view text, std::uint64_t& value) noexcept {
-    const auto result = std::from_chars(text.data(), text.data() + text.size(), value);
-    return result.ec == std::errc{} && result.ptr == text.data() + text.size();
-}
-
-bool parse_content_range(std::string_view value, std::uint64_t& first, std::uint64_t& last,
-                         std::uint64_t& total, bool& have_total) noexcept {
-    constexpr std::string_view prefix = "bytes ";
-    if (!value.starts_with(prefix))
-        return false;
-    value.remove_prefix(prefix.size());
-    const auto dash = value.find('-');
-    const auto slash = value.find('/');
-    if (dash == std::string_view::npos || slash == std::string_view::npos || dash == 0 ||
-        dash > slash) {
-        return false;
-    }
-    if (!parse_u64(value.substr(0, dash), first) ||
-        !parse_u64(value.substr(dash + 1, slash - dash - 1), last) || last < first) {
-        return false;
-    }
-    const std::string_view total_text = value.substr(slash + 1);
-    have_total = total_text != "*";
-    if (have_total && (!parse_u64(total_text, total) || total == 0 || last >= total))
-        return false;
-    return !total_text.empty();
-}
-
-bool parse_unsatisfied_content_range(std::string_view value, std::uint64_t& total) noexcept {
-    constexpr std::string_view prefix = "bytes */";
-    return value.starts_with(prefix) && parse_u64(value.substr(prefix.size()), total);
-}
-
 bool valid_content_range(const Transfer& transfer) noexcept {
     if (!transfer.exchange->content_range_seen || !transfer.exchange->content_range_valid ||
         transfer.exchange->content_range_start != transfer.offset + transfer.exchange->resumed) {
@@ -185,19 +152,10 @@ bool valid_content_range(const Transfer& transfer) noexcept {
             transfer.exchange->content_range_end + 1 == transfer.exchange->content_range_total);
 }
 
-bool is_strong_etag(std::string_view value) noexcept {
-    if (value.size() < 2 || value.front() != '"' || value.back() != '"')
-        return false;
-    value.remove_prefix(1);
-    value.remove_suffix(1);
-    return std::ranges::all_of(value,
-                               [](unsigned char c) { return c >= 0x21 && c != '"' && c != 0x7f; });
-}
-
 // Catch servers that ignore a single-tag If-Match. The server evaluates lists and "*".
 bool contradicts_pin(const Transfer& transfer) noexcept {
     const std::string_view pin = version_pin(transfer);
-    return is_strong_etag(pin) && !transfer.exchange->response_etag.empty() &&
+    return detail::is_strong_etag(pin) && !transfer.exchange->response_etag.empty() &&
            transfer.exchange->response_etag != pin;
 }
 
@@ -376,7 +334,7 @@ std::size_t header_callback(char* data, std::size_t size, std::size_t count,
             return 0;
         } else if (header_name_is(line, "content-range:")) {
             transfer.exchange->content_range_seen = true;
-            transfer.exchange->content_range_valid = parse_content_range(
+            transfer.exchange->content_range_valid = detail::parse_content_range(
                 header_value(line, "content-range:"), transfer.exchange->content_range_start,
                 transfer.exchange->content_range_end, transfer.exchange->content_range_total,
                 transfer.exchange->content_range_has_total);
@@ -391,7 +349,7 @@ std::size_t header_callback(char* data, std::size_t size, std::size_t count,
         } else if (header_name_is(line, "etag:")) {
             // Only a strong validator can pin a resumed range with If-Match.
             const std::string_view value = header_value(line, "etag:");
-            if (value.size() <= 255 && is_strong_etag(value))
+            if (value.size() <= 255 && detail::is_strong_etag(value))
                 transfer.exchange->response_etag = std::string(value);
         } else {
             record_encoding(transfer.exchange->encoding, line);
@@ -592,7 +550,8 @@ bool answers(const ByteRange& range, std::uint64_t first, std::uint64_t last,
 bool start_body(ProbeState& state, long status) noexcept {
     if (detail::transformed(state.encoding))
         return false;
-    if (is_strong_etag(state.if_match) && !state.etag.empty() && state.etag != state.if_match) {
+    if (detail::is_strong_etag(state.if_match) && !state.etag.empty() &&
+        state.etag != state.if_match) {
         state.version_changed = true;
         return false;
     }
@@ -706,8 +665,8 @@ std::size_t probe_header_callback(char* data, std::size_t size, std::size_t coun
             std::uint64_t parsed_total = 0;
             bool parsed_have_total = false;
             state.content_range_valid =
-                parse_content_range(value, state.range_first, state.range_last, parsed_total,
-                                    parsed_have_total) &&
+                detail::parse_content_range(value, state.range_first, state.range_last,
+                                            parsed_total, parsed_have_total) &&
                 parsed_have_total;
             if (state.content_range_valid) {
                 state.total = parsed_total;
@@ -718,7 +677,7 @@ std::size_t probe_header_callback(char* data, std::size_t size, std::size_t coun
             }
             std::uint64_t unsatisfied_total = 0;
             state.unsatisfied_content_range_valid =
-                parse_unsatisfied_content_range(value, unsatisfied_total);
+                detail::parse_unsatisfied_content_range(value, unsatisfied_total);
             if (state.unsatisfied_content_range_valid) {
                 state.total = unsatisfied_total;
                 state.have_total = true;
@@ -731,7 +690,7 @@ std::size_t probe_header_callback(char* data, std::size_t size, std::size_t coun
         } else if (header_name_is(line, "etag:")) {
             // A weak validator cannot be used with If-Match, so it is not reported.
             const std::string_view value = header_value(line, "etag:");
-            if (value.size() <= 255 && is_strong_etag(value))
+            if (value.size() <= 255 && detail::is_strong_etag(value))
                 state.etag = std::string(value);
         } else {
             record_encoding(state.encoding, line);
@@ -750,7 +709,7 @@ std::string_view version_pin(const Transfer& transfer) noexcept {
 }
 
 void plan_resume(Transfer& transfer) {
-    if (!transfer.if_match.empty() && !is_strong_etag(transfer.if_match)) {
+    if (!transfer.if_match.empty() && !detail::is_strong_etag(transfer.if_match)) {
         // Lists and "*" may accept a different version. Restart the full range.
         transfer.exchange->resumed = 0;
         transfer.exchange->resume_etag.clear();

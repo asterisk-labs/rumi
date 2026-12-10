@@ -4,6 +4,22 @@ Notable user-visible changes are recorded here.
 
 ## [Unreleased]
 
+## [0.6.2] - 2026-12-07
+
+### Added
+
+- `make fuzz` builds libFuzzer targets for the URI, HTTP header, credential
+  response and INI parsers with `KARU_FUZZ`, and CI runs each for 60 seconds.
+- A test fails every allocation of a batch in turn, on the submitting thread and
+  on the workers, and checks that each one reaches the caller as `KARU_ERR_NOMEM`
+  and leaves the client usable.
+
+### Fixed
+
+- On Windows, local files and download destinations whose path reaches 260 characters
+  open through the `\\?\` form instead of failing with "The system cannot find the path
+  specified".
+
 ## [0.6.1] - 2026-11-30
 
 ### Fixed
@@ -224,7 +240,8 @@ Notable user-visible changes are recorded here.
 
 First public release.
 
-[Unreleased]: https://github.com/asterisk-labs/karu/compare/v0.6.1...HEAD
+[Unreleased]: https://github.com/asterisk-labs/karu/compare/v0.6.2...HEAD
+[0.6.2]: https://github.com/asterisk-labs/karu/compare/v0.6.1...v0.6.2
 [0.6.1]: https://github.com/asterisk-labs/karu/compare/v0.6.0...v0.6.1
 [0.6.0]: https://github.com/asterisk-labs/karu/compare/v0.5.1...v0.6.0
 [0.5.1]: https://github.com/asterisk-labs/karu/compare/v0.5.0...v0.5.1

@@ -9,6 +9,7 @@
 #include "deadline.hpp"
 
 #include <array>
+#include <cassert>
 #include <cstddef>
 #include <cstdint>
 #include <curl/curl.h>
@@ -123,7 +124,10 @@ struct Transfer {
     // The host's addresses from HostResolver, for CURLOPT_RESOLVE.
     Slist resolve;
 
-    [[nodiscard]] const std::string& url() const noexcept { return exchange->request_url; }
+    [[nodiscard]] const std::string& url() const noexcept {
+        assert(exchange);
+        return exchange->request_url;
+    }
 };
 
 } // namespace karu
