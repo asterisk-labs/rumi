@@ -33,6 +33,7 @@ classifiers = [
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
     "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
     "Topic :: Scientific/Engineering :: GIS",
     "Typing :: Typed",
 ]
@@ -94,5 +95,7 @@ target-version = "py311"
 select = ["E", "F", "I", "B", "UP", "NPY"]
 
 [tool.mypy]
+# Check against the oldest supported Python, like ruff's target-version.
+python_version = "3.11"
 check_untyped_defs = true
 ignore_missing_imports = true

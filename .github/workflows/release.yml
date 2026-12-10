@@ -260,14 +260,19 @@ jobs:
           if-no-files-found: error
 
   test-wheel-linux:
-    name: Wheel portability (Ubuntu)
+    name: Wheel portability (Ubuntu, Python ${{ matrix.python }})
     needs: build-wheel-linux
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    # The py3-none wheel must install and read on every supported Python.
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ['3.11', '3.12', '3.13', '3.14', '3.15']
     steps:
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7
         with:
-          python-version: '3.13'
+          python-version: ${{ matrix.python }}
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
           name: wheel-linux-x86_64
@@ -355,14 +360,19 @@ jobs:
           if-no-files-found: error
 
   test-wheel-macos:
-    name: Wheel portability (macOS)
+    name: Wheel portability (macOS, Python ${{ matrix.python }})
     needs: build-wheel-macos
     runs-on: macos-15
     timeout-minutes: 10
+    # The py3-none wheel must install and read on every supported Python.
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ['3.11', '3.12', '3.13', '3.14', '3.15']
     steps:
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7
         with:
-          python-version: '3.13'
+          python-version: ${{ matrix.python }}
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
           name: wheel-macos-arm64
