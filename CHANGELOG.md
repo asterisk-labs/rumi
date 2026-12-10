@@ -8,6 +8,12 @@ Notable user-visible changes are recorded here.
 
 - Python 3.15 is supported, so the Python package covers 3.11 to 3.15.
 
+### Changed
+
+- Rumi now builds with Karu 0.6.1. Remote range reads accept only HTTP 200 and
+  206, `file://` takes only an empty or `localhost` authority and percent-decodes
+  its path, and credential errors name their source.
+
 ## [0.33.0] - 2026-11-29
 
 ### Changed

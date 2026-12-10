@@ -20,6 +20,21 @@
 #endif
 
 namespace karu::os {
+namespace {
+
+// _read and _write take an unsigned int, and XNU rejects pread and pwrite
+// counts above INT_MAX. Callers loop on short transfers.
+constexpr std::size_t MAX_TRANSFER = std::size_t{1} << 30;
+
+} // namespace
+
+std::expected<std::filesystem::path, std::error_code> checked_path(std::string_view utf8) {
+    try {
+        return path_from_utf8(utf8);
+    } catch (const std::system_error&) {
+        return std::unexpected(std::make_error_code(std::errc::illegal_byte_sequence));
+    }
+}
 
 int pid() {
 #ifdef _WIN32
@@ -64,11 +79,13 @@ File::~File() {
 std::error_code File::open(std::string_view utf8_path) {
     if (fd_ >= 0)
         return std::make_error_code(std::errc::device_or_resource_busy);
-    const std::filesystem::path path = path_from_utf8(utf8_path);
+    const auto path = checked_path(utf8_path);
+    if (!path)
+        return path.error();
 #ifdef _WIN32
-    fd_ = ::_wopen(path.c_str(), _O_RDONLY | _O_BINARY);
+    fd_ = ::_wopen(path->c_str(), _O_RDONLY | _O_BINARY | _O_NOINHERIT);
 #else
-    fd_ = ::open(path.c_str(), O_RDONLY | O_CLOEXEC);
+    fd_ = ::open(path->c_str(), O_RDONLY | O_CLOEXEC);
 #endif
     if (fd_ < 0)
         return {errno, std::generic_category()};
@@ -86,7 +103,7 @@ std::expected<std::size_t, std::error_code> File::read_at(void* buf, std::size_t
     if (::_lseeki64(fd_, static_cast<long long>(offset), SEEK_SET) < 0) {
         return std::unexpected(std::error_code(errno, std::generic_category()));
     }
-    const auto want = static_cast<unsigned int>(std::min<std::size_t>(n, 1u << 30));
+    const auto want = static_cast<unsigned int>(std::min(n, MAX_TRANSFER));
     const int got = ::_read(fd_, buf, want);
     if (got < 0) {
         return std::unexpected(std::error_code(errno, std::generic_category()));
@@ -96,7 +113,7 @@ std::expected<std::size_t, std::error_code> File::read_at(void* buf, std::size_t
     if (offset > static_cast<std::uint64_t>(std::numeric_limits<off_t>::max())) {
         return std::unexpected(std::make_error_code(std::errc::value_too_large));
     }
-    n = std::min(n, static_cast<std::size_t>(std::numeric_limits<ssize_t>::max()));
+    n = std::min(n, MAX_TRANSFER);
     for (;;) {
         const ssize_t got = ::pread(fd_, buf, n, static_cast<off_t>(offset));
         if (got >= 0)
@@ -119,7 +136,10 @@ OutputFile::~OutputFile() {
 std::error_code OutputFile::create_near(std::string_view utf8_destination, bool overwrite) {
     if (fd_ >= 0 || !temporary_.empty())
         return std::make_error_code(std::errc::device_or_resource_busy);
-    destination_ = path_from_utf8(utf8_destination);
+    auto destination = checked_path(utf8_destination);
+    if (!destination)
+        return destination.error();
+    destination_ = std::move(*destination);
     if (destination_.empty())
         return std::make_error_code(std::errc::invalid_argument);
 
@@ -139,9 +159,9 @@ std::error_code OutputFile::create_near(std::string_view utf8_destination, bool 
         temporary_ += ".karu.part." + std::to_string(pid()) + "." +
                       std::to_string(next.fetch_add(1, std::memory_order_relaxed));
 #ifdef _WIN32
-        errno_t error =
-            ::_wsopen_s(&fd_, temporary_.c_str(), _O_WRONLY | _O_CREAT | _O_EXCL | _O_BINARY,
-                        _SH_DENYNO, _S_IREAD | _S_IWRITE);
+        errno_t error = ::_wsopen_s(&fd_, temporary_.c_str(),
+                                    _O_WRONLY | _O_CREAT | _O_EXCL | _O_BINARY | _O_NOINHERIT,
+                                    _SH_DENYNO, _S_IREAD | _S_IWRITE);
         if (error == 0)
             return {};
         fd_ = -1;
@@ -194,16 +214,14 @@ std::error_code OutputFile::write_at(const void* buf, std::size_t n, std::uint64
             return std::make_error_code(std::errc::value_too_large);
         if (::_lseeki64(fd_, static_cast<long long>(position), SEEK_SET) < 0)
             return {errno, std::generic_category()};
-        const auto want = static_cast<unsigned int>(
-            std::min<std::size_t>(n - written, static_cast<std::size_t>(1u << 30)));
+        const auto want = static_cast<unsigned int>(std::min(n - written, MAX_TRANSFER));
         const int count = ::_write(fd_, bytes + written, want);
         if (count < 0)
             return {errno, std::generic_category()};
 #else
         if (position > static_cast<std::uint64_t>(std::numeric_limits<off_t>::max()))
             return std::make_error_code(std::errc::value_too_large);
-        const std::size_t want =
-            std::min(n - written, static_cast<std::size_t>(std::numeric_limits<ssize_t>::max()));
+        const std::size_t want = std::min(n - written, MAX_TRANSFER);
         const ssize_t count = ::pwrite(fd_, bytes + written, want, static_cast<off_t>(position));
         if (count < 0) {
             if (errno == EINTR)

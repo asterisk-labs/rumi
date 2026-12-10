@@ -19,6 +19,8 @@ std::time_t timegm(std::tm& tm);
 
 // karu's paths are UTF-8 everywhere; Windows wants them wide.
 std::filesystem::path path_from_utf8(std::string_view utf8);
+// The same, but invalid UTF-8 is an error instead of the exception Windows throws.
+std::expected<std::filesystem::path, std::error_code> checked_path(std::string_view utf8);
 
 // Whether a failed POSIX link means the destination filesystem cannot provide
 // the hard-link publication primitive used for no-replace downloads.
