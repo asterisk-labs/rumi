@@ -18,6 +18,12 @@ ZL_Report DI_geozl_deinterleave(ZL_Decoder *dictx, const ZL_Input *ins[]) {
   assert(ZL_Input_type(s0) == ZL_Type_numeric);
   assert(ZL_Input_type(s1) == ZL_Type_numeric);
 
+  // The encoder sends no codec header, so a frame that carries one is forged.
+  const size_t headerSize = ZL_Decoder_getCodecHeader(dictx).size;
+  if (headerSize != 0)
+    ZL_ERR(corruption, "a %zu-byte header where the encoder writes none",
+           headerSize);
+
   const size_t eltWidth = ZL_Input_eltWidth(s0);
   // the two lanes must share a width and differ by at most one element
   if (ZL_Input_eltWidth(s1) != eltWidth)

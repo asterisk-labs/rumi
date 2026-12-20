@@ -31,8 +31,8 @@ typedef int (*geozl_plane_kernel)(void *dst, const void *src, size_t width,
 static inline void geozl_param_geometry(ZL_Encoder *eictx, size_t nbElts,
                                         uint32_t *width, uint32_t *planes) {
   ZL_IntParam wp = ZL_Encoder_getLocalIntParam(eictx, GEOZL_PARAM_WIDTH);
-  const uint32_t w = (wp.paramId == GEOZL_PARAM_WIDTH) ? (uint32_t)wp.paramValue
-                                                       : (uint32_t)nbElts;
+  const uint32_t w =
+      (wp.paramId == GEOZL_PARAM_WIDTH) ? (uint32_t)wp.paramValue : 0;
   *width = geozl_row_width_declared(w, nbElts);
   ZL_IntParam pp = ZL_Encoder_getLocalIntParam(eictx, GEOZL_PARAM_PLANES);
   const uint32_t p =

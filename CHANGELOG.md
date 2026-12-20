@@ -10,6 +10,7 @@ Notable user-visible changes are recorded here.
 
 ### Changed
 
+- Rumi now builds with GeoZL 0.36.0 and the OpenZL 0.3.0 release it pins.
 - Rumi now builds with Karu 0.6.2. Remote range reads accept only HTTP 200 and
   206, `file://` takes only an empty or `localhost` authority and percent-decodes
   its path, and credential errors name their source.

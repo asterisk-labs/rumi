@@ -17,7 +17,6 @@
 #include "openzl/fse/huf.h"
 #include "openzl/shared/histogram.h"
 
-#include <limits.h>
 #include <string.h>
 
 static int lane_weights(uint8_t weights[ZL_PIVCO_MAX_SYMBOLS],
@@ -63,8 +62,7 @@ ZL_Report geozl_pivco_lanes_encode(ZL_Encoder *encoder, const uint8_t *lanes,
   ZL_RESULT_DECLARE_SCOPE_REPORT(encoder);
   if (encoder == NULL || laneHeaders == NULL ||
       !geozl_pivco_lanes_size_ok(count, width) || blockSize == 0 ||
-      blockSize > ZL_PIVCO_MAX_BLOCK_SIZE || count > UINT_MAX ||
-      (count != 0 && lanes == NULL))
+      blockSize > ZL_PIVCO_MAX_BLOCK_SIZE || (count != 0 && lanes == NULL))
     return ZL_returnError(ZL_ErrorCode_node_invalid_input);
 
   memset(laneHeaders, 0, width * GEOZL_PIVCO_LANE_HEADER_SIZE);
@@ -147,7 +145,7 @@ int geozl_pivco_lanes_parse(GeozlPivcoLanes *decoded,
       !geozl_pivco_lanes_size_ok(count, width) ||
       laneHeadersSize != width * GEOZL_PIVCO_LANE_HEADER_SIZE ||
       blockSize == 0 || blockSize > ZL_PIVCO_MAX_BLOCK_SIZE ||
-      count > UINT_MAX || (weightsSize != 0 && weights == NULL))
+      (weightsSize != 0 && weights == NULL))
     return 1;
 
   *decoded = (GeozlPivcoLanes){

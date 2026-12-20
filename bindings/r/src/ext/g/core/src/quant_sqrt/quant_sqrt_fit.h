@@ -4,11 +4,15 @@
 #include "geozl/quant_sqrt_params.h"
 
 #include <stddef.h>
+#include <stdint.h>
 
-// Fit variance = a + b*x from local mean/variance samples. The estimator follows
-// Abramova et al., SPIE 10004 (2016). Fit once per product, not once per tile.
+// Fit variance = a + b*x from local mean/variance samples. The estimator
+// follows Abramova et al., SPIE 10004 (2016). Fit once per product, not once
+// per tile. With ignoreValue set, a block that reads a sample whose bits equal
+// ignoredBits is skipped, as one that reads a non-finite sample is.
 int quant_sqrt_fit(const void *src, int dtype, size_t width, size_t height,
-                   quant_sqrt_noise *out, char *err, size_t errSize);
+                   int ignoreValue, uint64_t ignoredBits, quant_sqrt_noise *out,
+                   char *err, size_t errSize);
 
 // Accumulator for fitting one model across several rasters.
 typedef struct {

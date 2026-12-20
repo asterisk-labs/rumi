@@ -19,6 +19,7 @@
 #include "openzl/codecs/zl_illegal.h"    // ZL_GRAPH_ILLEGAL
 #include "openzl/codecs/zl_sparse_num.h" // ZL_NODE_SPARSE_NUM_AUTO
 #include "openzl/codecs/zl_store.h"      // ZL_GRAPH_STORE
+#include "openzl/codecs/zl_tokenize.h"   // ZL_Compressor_registerTokenizeGraph
 #include "openzl/codecs/zl_transpose.h"  // ZL_NODE_TRANSPOSE_SPLIT
 #include "openzl/codecs/zl_zigzag.h"     // ZL_NODE_ZIGZAG
 #include "openzl/codecs/zl_zstd.h"       // ZL_GRAPH_ZSTD
@@ -44,11 +45,14 @@
 #define GEOZL_FORMAT_VERSION 27
 
 // A method combines an optional predictor with a terminal, for example
-// "planar>zigzag>entropy". The full graph is:
+// "planar>zigzag>entropy", and may start with "tokenize>". The full graph is:
 //
-//   [nodata] -> [quantizer] -> [predictor -> zigzag] -> terminal
+//   [nodata] -> [quantizer] -> [tokenize] -> [predictor -> zigzag] -> terminal
 //
-// nodata runs before quantization. Frames are self-describing on decode.
+// nodata runs before quantization. tokenize replaces each value by its index in
+// a sorted table of the values present, so data with few distinct values, such
+// as floats that came from an integer grid, reaches the predictor as small
+// integers. Frames are self-describing on decode.
 
 // ID and DELTA_1D do not use zigzag.
 typedef enum {
@@ -298,6 +302,9 @@ static ZL_GraphID build_candidate(ZL_Compressor *c, geozl_predictor p,
 
   switch (t) {
   case GEOZL_TERM_ENTROPY:
+    // ZL_GRAPH_ENTROPY takes 1 or 2 bytes, and wider would fail every compress.
+    if (eltWidth > 2)
+      return ZL_GRAPH_ILLEGAL;
     return chain(c, head, n, ZL_GRAPH_ENTROPY);
   case GEOZL_TERM_FIELD_LZ:
     return chain(c, head, n, ZL_GRAPH_FIELD_LZ);
@@ -381,16 +388,34 @@ static ZL_GraphID build_candidate(ZL_Compressor *c, geozl_predictor p,
   }
 }
 
-// Add optional quantizer and nodata stages around a candidate.
+// Add optional tokenize, quantizer and nodata stages around a candidate.
 static ZL_GraphID build_graph(ZL_Compressor *c, geozl_predictor p,
-                                 geozl_terminal t, uint32_t width,
-                                 uint32_t planes, size_t eltWidth,
+                                 geozl_terminal t, int tokenize,
+                                 uint32_t width, uint32_t planes,
+                                 size_t eltWidth,
                                  const geozl_lossy_plan *plan, int dtype,
                                  int nodataMode, uint64_t nodataBits,
                                  double guardRadius) {
-  ZL_GraphID sel = build_candidate(c, p, t, width, planes, eltWidth);
+  // Indices use 1, 2 or 4 bytes depending on the tile. Check the widest
+  // possible width, and refuse transpose because indices may be 1 byte.
+  size_t candWidth = eltWidth;
+  if (tokenize) {
+    if (t == GEOZL_TERM_T_ENTROPY || t == GEOZL_TERM_T_ZSTD)
+      return ZL_GRAPH_ILLEGAL;
+    candWidth = eltWidth < 4 ? eltWidth : 4;
+  }
+  ZL_GraphID sel = build_candidate(c, p, t, width, planes, candWidth);
   if (!ZL_GraphID_isValid(sel))
     return ZL_GRAPH_ILLEGAL;
+
+  if (tokenize) {
+    // Output 0 is the table sorted by unsigned bit pattern, output 1 the
+    // indices. Close values of one sign get close indices, not across zero.
+    sel = ZL_Compressor_registerTokenizeGraph(c, ZL_Type_numeric, true,
+                                              ZL_GRAPH_NUMERIC, sel);
+    if (!ZL_GraphID_isValid(sel))
+      return ZL_GRAPH_ILLEGAL;
+  }
 
   if (plan->family != GEOZL_LOSSY_NONE) {
     ZL_NodeID q = geozl_node_lossy(c, plan, dtype);
@@ -681,22 +706,8 @@ static ZL_Report graph_open(geozl_2d_graph **out, const char *method,
     return ZL_returnError(ZL_ErrorCode_parameter_invalid);
   }
 
-  // No node takes any other mode, and that failure would blame the method.
-  if (nodataMode != GEOZL_NODATA_NONE && nodataMode != GEOZL_NODATA_NAN &&
-      nodataMode != GEOZL_NODATA_VALUE) {
-    copy_err(errCtx, errCtxSize, "unknown nodata mode");
+  if (geozl_nodata_refused(nodataMode, dtype, errCtx, errCtxSize))
     return ZL_returnError(ZL_ErrorCode_parameter_invalid);
-  }
-  // NaN mode reads each sample's bits as a float of its width. An integer has
-  // no NaN, and under a quantizer the samples shaped like one become holes
-  // outside the bound.
-  if (nodataMode == GEOZL_NODATA_NAN && dtype <= GEOZL_DT_LAST_INT) {
-    geozl_recipe_fail(errCtx, errCtxSize,
-                      "NaN nodata needs a float dtype, and dtype %d is an "
-                      "integer",
-                      dtype);
-    return ZL_returnError(ZL_ErrorCode_parameter_invalid);
-  }
   // The node reads the sentinel at the dtype, and refuses every tile otherwise.
   if (nodataMode == GEOZL_NODATA_VALUE &&
       geozl_dtype_width(dtype) != eltWidth) {
@@ -708,9 +719,14 @@ static ZL_Report graph_open(geozl_2d_graph **out, const char *method,
   }
 
   // Report unknown names separately from recipes unsupported at this width.
+  static const char tokenizePrefix[] = "tokenize>";
+  const size_t tokenizeLen = sizeof(tokenizePrefix) - 1;
+  const int tokenize =
+      method != NULL && strncmp(method, tokenizePrefix, tokenizeLen) == 0;
   geozl_predictor pred;
   geozl_terminal term;
-  if (parse_candidate(method, &pred, &term) != 0) {
+  if (parse_candidate(tokenize ? method + tokenizeLen : method, &pred,
+                      &term) != 0) {
     if (has_err)
       snprintf(errCtx, errCtxSize, "unknown method \"%s\"",
                method != NULL ? method : "(null)");
@@ -729,10 +745,13 @@ static ZL_Report graph_open(geozl_2d_graph **out, const char *method,
     copy_err(errCtx, errCtxSize, "dtype width is not eltWidth");
     return ZL_returnError(ZL_ErrorCode_parameter_invalid);
   }
-  if (geozl_lossy_fit(&recipe, src, dtype, width, numElts, errCtx,
-                      errCtxSize) != 0 ||
-      geozl_lossy_resolve(&recipe, src, dtype, numElts, &plan, errCtx,
-                          errCtxSize) != 0)
+  // The nodata node takes a declared sentinel out before the quantizer, so the
+  // grid is cut without it, as later tiles are checked without it.
+  const int ignoreValue = nodataMode == GEOZL_NODATA_VALUE;
+  if (geozl_lossy_fit(&recipe, src, dtype, width, numElts, ignoreValue,
+                      nodataBits, errCtx, errCtxSize) != 0 ||
+      geozl_lossy_resolve(&recipe, src, dtype, numElts, ignoreValue, nodataBits,
+                          &plan, errCtx, errCtxSize) != 0)
     return ZL_returnError(ZL_ErrorCode_parameter_invalid);
 
   e = calloc(1, sizeof(*e));
@@ -768,15 +787,21 @@ static ZL_Report graph_open(geozl_2d_graph **out, const char *method,
           ? (recipe.family == GEOZL_LOSSY_NONE ? 0.0 : GEOZL_F64_INF)
           : geozl_lossy_guard_radius(&recipe,
                                      sentinel_value(dtype, sentinelBits));
-  ZL_GraphID g = build_graph(e->c, pred, term, width, planes, eltWidth, &plan, dtype,
-                             nodataMode, nodataBits, radius);
+  ZL_GraphID g = build_graph(e->c, pred, term, tokenize, width, planes,
+                             eltWidth, &plan, dtype, nodataMode, nodataBits,
+                             radius);
   if (!ZL_GraphID_isValid(g)) {
-    if (has_err)
-      snprintf(errCtx, errCtxSize,
-               "method \"%s\" does not apply to %zu-byte elements; the "
-               "transpose terminals need 2 to 8, categorical needs 1 or 2, "
-               "and lanes needs 1, 2, 4 or 8",
-               method, eltWidth);
+    if (has_err) {
+      if (tokenize)
+        snprintf(errCtx, errCtxSize,
+                 "method \"%s\" does not apply to tokenize indices", method);
+      else
+        snprintf(errCtx, errCtxSize,
+                 "method \"%s\" does not apply to %zu-byte elements; the "
+                 "transpose terminals need 2 to 8, entropy needs 1 or 2, "
+                 "categorical needs 1 or 2, and lanes needs 1, 2, 4 or 8",
+                 method, eltWidth);
+    }
     r = ZL_returnError(ZL_ErrorCode_graph_invalid);
     goto fail;
   }
@@ -861,6 +886,13 @@ static ZL_Report graph_run(geozl_2d_graph *e, const void *src, size_t numElts,
     geozl_recipe_fail(errCtx, errCtxSize,
                       "%zu samples do not divide into rows of %u", numElts,
                       (unsigned)e->width);
+    return ZL_returnError(ZL_ErrorCode_parameter_invalid);
+  }
+  if (e->pred != GEOZL_PRED_ID && e->pred != GEOZL_PRED_DELTA_1D &&
+      (e->width == 0 || e->width > numElts) && numElts > UINT32_MAX) {
+    geozl_recipe_fail(errCtx, errCtxSize,
+                      "a row holds at most %u samples, and this one is %zu",
+                      (unsigned)UINT32_MAX, numElts);
     return ZL_returnError(ZL_ErrorCode_parameter_invalid);
   }
   if (e->plan.family != GEOZL_LOSSY_NONE) {
@@ -1324,9 +1356,10 @@ GEOZL_API int geozl_2d_grid_c(const char *prior, size_t eltWidth, char *names,
            (geozl_terminal)t == GEOZL_TERM_T_ZSTD) &&
           (eltWidth < 2 || eltWidth > 8))
         continue;
-      // categorical's entropy arm tops out at 2, the same place ZL_GRAPH_ENTROPY
-      // does
-      if ((geozl_terminal)t == GEOZL_TERM_CATEGORICAL && eltWidth > 2)
+      // ZL_GRAPH_ENTROPY tops out at 2, and so does categorical's entropy arm
+      if (((geozl_terminal)t == GEOZL_TERM_ENTROPY ||
+           (geozl_terminal)t == GEOZL_TERM_CATEGORICAL) &&
+          eltWidth > 2)
         continue;
       // lanes takes 1, 2, 4 or 8 bytes, the widths its lane header names
       if ((geozl_terminal)t == GEOZL_TERM_LANES && eltWidth != 1 &&

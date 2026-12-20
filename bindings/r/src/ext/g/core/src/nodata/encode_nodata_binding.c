@@ -36,9 +36,8 @@ ZL_Report EI_geozl_nodata(ZL_Encoder *eictx, const ZL_Input *in) {
   const int mode = mp.paramValue;
 
   ZL_IntParam wp = ZL_Encoder_getLocalIntParam(eictx, GEOZL_NODATA_PARAM_WIDTH);
-  const uint32_t width = (wp.paramId == GEOZL_NODATA_PARAM_WIDTH)
-                             ? (uint32_t)wp.paramValue
-                             : (uint32_t)nbElts;
+  const uint32_t width =
+      (wp.paramId == GEOZL_NODATA_PARAM_WIDTH) ? (uint32_t)wp.paramValue : 0;
 
   // Sentinel mode compares typed values; NaN mode only compares bits.
   int dtype = -1;

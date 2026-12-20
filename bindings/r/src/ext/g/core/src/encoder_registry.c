@@ -260,11 +260,27 @@ ZL_NodeID geozl_node_lossy(ZL_Compressor *c, const geozl_lossy_plan *plan,
   return ZL_NODE_ILLEGAL;
 }
 
+int geozl_nodata_refused(int nodataMode, int dtype, char *err, size_t errSize) {
+  if (nodataMode != GEOZL_NODATA_NONE && nodataMode != GEOZL_NODATA_NAN &&
+      nodataMode != GEOZL_NODATA_VALUE)
+    return geozl_recipe_fail(err, errSize, "unknown nodata mode");
+  // NaN mode reads each sample's bits as a float of its width. An integer has
+  // no NaN, and under a quantizer the samples shaped like one become holes
+  // outside the bound.
+  if (nodataMode == GEOZL_NODATA_NAN && dtype <= GEOZL_DT_LAST_INT)
+    return geozl_recipe_fail(err, errSize,
+                             "NaN nodata needs a float dtype, and dtype %d is "
+                             "an integer",
+                             dtype);
+  return 0;
+}
+
 // The same parse, fit and resolve as geozl_2d_graph_open_c, so a recipe builds
 // the node the 2d path would put in front of its predictor.
-ZL_NodeID geozl_node_quant(ZL_Compressor *c, const char *error,
-                           uint32_t width, int dtype, const void *src,
-                           size_t numElts, char *errCtx, size_t errCtxSize) {
+ZL_NodeID geozl_node_quant(ZL_Compressor *c, const char *error, uint32_t width,
+                           int dtype, int nodataMode, uint64_t nodataBits,
+                           const void *src, size_t numElts, char *errCtx,
+                           size_t errCtxSize) {
   if (errCtx != NULL && errCtxSize != 0)
     errCtx[0] = '\0';
   if (c == NULL || (src == NULL && numElts != 0)) {
@@ -278,6 +294,8 @@ ZL_NodeID geozl_node_quant(ZL_Compressor *c, const char *error,
                       dtype, (int)GEOZL_DT_F64);
     return ZL_NODE_ILLEGAL;
   }
+  if (geozl_nodata_refused(nodataMode, dtype, errCtx, errCtxSize))
+    return ZL_NODE_ILLEGAL;
   geozl_lossy_recipe recipe;
   if (geozl_lossy_parse(error, &recipe, errCtx, errCtxSize) != 0)
     return ZL_NODE_ILLEGAL;
@@ -286,11 +304,13 @@ ZL_NodeID geozl_node_quant(ZL_Compressor *c, const char *error,
                       "a lossless recipe has no quantizer node");
     return ZL_NODE_ILLEGAL;
   }
+  // The fit and the scans skip NaN already.
+  const int ignoreValue = nodataMode == GEOZL_NODATA_VALUE;
   geozl_lossy_plan plan;
-  if (geozl_lossy_fit(&recipe, src, dtype, width, numElts, errCtx,
-                      errCtxSize) != 0 ||
-      geozl_lossy_resolve(&recipe, src, dtype, numElts, &plan, errCtx,
-                          errCtxSize) != 0)
+  if (geozl_lossy_fit(&recipe, src, dtype, width, numElts, ignoreValue,
+                      nodataBits, errCtx, errCtxSize) != 0 ||
+      geozl_lossy_resolve(&recipe, src, dtype, numElts, ignoreValue, nodataBits,
+                          &plan, errCtx, errCtxSize) != 0)
     return ZL_NODE_ILLEGAL;
   ZL_NodeID node = geozl_node_lossy(c, &plan, dtype);
   if (!ZL_NodeID_isValid(node))

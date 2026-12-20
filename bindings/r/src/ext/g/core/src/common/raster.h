@@ -19,11 +19,14 @@ static inline size_t geozl_row_width(size_t width, size_t nbElts) {
 }
 
 // Normalize 0 or an oversized width to a single row. Most decoders reject
-// width 0, so an empty stream declares 1.
+// width 0, so an empty stream declares 1, and a row the uint32 header cannot
+// hold declares 0 for the kernel to refuse.
 static inline uint32_t geozl_row_width_declared(uint32_t width, size_t nbElts) {
   if (nbElts == 0)
     return 1;
-  return (width == 0 || (size_t)width > nbElts) ? (uint32_t)nbElts : width;
+  if (width != 0 && (size_t)width <= nbElts)
+    return width;
+  return nbElts <= UINT32_MAX ? (uint32_t)nbElts : 0;
 }
 
 // Row width plus the element width switch. B is the width in bits, for bodies

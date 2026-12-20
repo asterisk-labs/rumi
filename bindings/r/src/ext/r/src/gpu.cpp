@@ -689,7 +689,7 @@ GpuDecoder::decode(const Plan& plan, std::span<const FrameTask> tasks,
         if (geozl_gpu_decode(impl_->gpu, frames.data(), frames.size(),
                              copies.data(), copies.size(), sample_bytes,
                              element_bytes, &target,
-                             force_host ? host_flags.data() : nullptr,
+                             force_host ? host_flags.data() : nullptr, nullptr,
                              message.data(), message.size()) != 0) {
             return fail(RUMI_ERR_DECODE,
                         message[0] ? message.data() : "GPU decode failed");

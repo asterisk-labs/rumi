@@ -12,4 +12,7 @@
 ZL_NodeID geozl_node_lossy(ZL_Compressor *c, const geozl_lossy_plan *plan,
                            int dtype);
 
+// Nonzero, with a message in err, for an unknown mode or NaN on an integer.
+int geozl_nodata_refused(int nodataMode, int dtype, char *err, size_t errSize);
+
 #endif // GEOZL_LOSSY_NODE_H

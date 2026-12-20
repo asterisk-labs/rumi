@@ -6,6 +6,7 @@
 #include "openzl/zl_ctransform.h"
 #include "openzl/zl_dtransform.h"
 
+#include <limits.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -14,6 +15,10 @@
 #define GEOZL_PIVCO_LANE_PFOR 1
 // OpenZL allocates the stream before checking the caller's output buffer.
 #define GEOZL_PIVCO_LANES_MAX_BYTES ((size_t)256 << 20)
+// The lane histogram counts in unsigned, as OpenZL's encoder does, so every
+// stream under the cap has to fit one.
+_Static_assert(GEOZL_PIVCO_LANES_MAX_BYTES <= UINT_MAX,
+               "a lanes stream under the cap must count in unsigned");
 
 typedef struct {
   uint8_t mode;

@@ -18,8 +18,8 @@ each frame may use its own compression graph. A small external header locates ev
 frame without opening the file, so a read fetches and decodes only the frames its
 selection touches.
 
-This skill describes **rumi 0.33.0** (GeoZL 0.35.0, OpenZL
-`b7f498b`, Karu 0.6.2).
+This skill describes **rumi 0.33.0** (GeoZL 0.36.0, OpenZL
+`v0.3.0`, Karu 0.6.2).
 Check `rumi.__version__`. If it differs, trust the installed source, `SPEC.md`
 and `CHANGELOG.md` over this file.
 

@@ -8,6 +8,7 @@
 #include "geozl/quant_linear_params.h"
 #include "geozl/quant_log_params.h"
 #include "geozl/quant_sqrt_params.h"
+#include "geozl/version.h"
 
 #include "openzl/zl_compressor.h"
 #include "openzl/zl_ctransform.h"
@@ -45,10 +46,12 @@ GEOZL_API ZL_NodeID geozl_node_planar_zigzag_pfor(ZL_Compressor *c,
                                                   uint32_t width,
                                                   uint32_t planes);
 // Planar, Zigzag, byte transpose and PivCo or PFOR per residual byte lane.
+// A stream over 256 MiB is refused at compress.
 GEOZL_API ZL_NodeID geozl_node_planar_zigzag_lanes(ZL_Compressor *c,
                                                    uint32_t width,
                                                    uint32_t planes);
 // Byte transpose followed by PivCo or PFOR independently on every lane.
+// A stream over 256 MiB is refused at compress.
 GEOZL_API ZL_NodeID geozl_node_lanes(ZL_Compressor *c);
 GEOZL_API ZL_NodeID geozl_node_med(ZL_Compressor *c, uint32_t width,
                                    uint32_t planes);
@@ -78,14 +81,18 @@ GEOZL_API ZL_NodeID geozl_node_quant_sqrt(ZL_Compressor *c,
 // error takes the LINEAR, LOG and SQRT recipes geozl_2d_compress_c lists. src
 // holds numElts samples of dtype and fixes the grid. A SQRT recipe without A
 // and B fits them from src read as rows of width samples, and width is unused
-// otherwise. The node does not check later tiles against src, so compress only
-// tiles inside its domain, with ZL_CParam_contentChecksum disabled because the
-// decoded samples differ from the input. Returns ZL_NODE_ILLEGAL on failure,
-// including a lossless recipe, with details in errCtx.
+// otherwise. nodataMode and nodataBits are as in geozl_2d_compress_c, and a
+// VALUE sentinel stays out of the fit and the grid. The node does not fill
+// holes; put geozl_node_nodata in front of it. The node does not check later
+// tiles against src, so compress only tiles inside its domain, with
+// ZL_CParam_contentChecksum disabled because the decoded samples differ from
+// the input. Returns ZL_NODE_ILLEGAL on failure, including a lossless recipe,
+// with details in errCtx.
 GEOZL_API ZL_NodeID geozl_node_quant(ZL_Compressor *c, const char *error,
-                                     uint32_t width, int dtype,
-                                     const void *src, size_t numElts,
-                                     char *errCtx, size_t errCtxSize);
+                                     uint32_t width, int dtype, int nodataMode,
+                                     uint64_t nodataBits, const void *src,
+                                     size_t numElts, char *errCtx,
+                                     size_t errCtxSize);
 
 // Missing-data handling. NAN applies to floating-point data; VALUE uses the
 // caller-provided sentinel bits. The geozl_2d_* calls refuse NAN with an

@@ -10,8 +10,12 @@
 extern "C" {
 #endif
 
+// Functions that fail return NULL or nonzero and, when error is not NULL,
+// write a message of at most errorCapacity bytes.
+
 // Device types, numbered as in DLPack.
 #define GEOZL_GPU_DEVICE_CUDA 2
+#define GEOZL_GPU_DEVICE_VULKAN 7
 #define GEOZL_GPU_DEVICE_METAL 8
 
 typedef struct GeozlGpu GeozlGpu;
@@ -41,10 +45,12 @@ typedef struct {
   uint32_t rows;
 } GeozlGpuCopy;
 
-// Target memory is a CUdeviceptr on CUDA or an id<MTLBuffer> on Metal. offset
-// and bytes delimit the writable region. A CUDA stream must belong to the
-// device's primary context; NULL selects the legacy default stream. Metal
-// ignores stream.
+// On CUDA, memory is a CUdeviceptr; on Metal, it is an id<MTLBuffer>.
+// Vulkan uses a VkBuffer from geozl_gpu_alloc on the same device. offset
+// and bytes bound the writable region and must fit the allocation.
+// Copies use only whole samples. CUDA streams belong to the device's
+// primary context, with NULL selecting the legacy default stream.
+// Metal and Vulkan ignore stream.
 typedef struct {
   void *memory;
   size_t offset;
@@ -52,15 +58,19 @@ typedef struct {
   void *stream;
 } GeozlGpuTarget;
 
-// Nonzero when this build drives the device type.
+// Nonzero when this build includes the backend for deviceType.
+// geozl_gpu_create checks that a device exists.
 GEOZL_API int geozl_gpu_available(int deviceType);
 
+// Vulkan lists non-CPU devices before CPU implementations and keeps loader
+// order within each group. A device needs full 32-lane subgroups, either
+// at a fixed size or through subgroup size control.
+//
 // threads limits host threads per decode; 0 uses one thread.
 // maxDecodedBytes limits the sum of GeozlGpuFrame.decodedBytes in one call and
-// must be nonzero. With verifyChecksums, frames decoded on the device check
-// their compressed checksum and the rest check both checksums. Host staging
-// retains its largest allocation until destroy; choose batch sizes with that
-// in mind.
+// must be nonzero. With verifyChecksums, device frames check the compressed
+// checksum. Host frames check both checksums. Host staging and device scratch
+// keep their largest allocations until destroy.
 //
 // Only one decode or synchronize may use a GeozlGpu at a time. Concurrent
 // calls fail. Do not destroy it while a call is running.
@@ -68,46 +78,67 @@ GEOZL_API GeozlGpu *geozl_gpu_create(int deviceType, int device, size_t threads,
                                      size_t maxDecodedBytes,
                                      int verifyChecksums, char *error,
                                      size_t errorCapacity);
+// Waits for queued work. Discards failures not yet reported.
 GEOZL_API void geozl_gpu_destroy(GeozlGpu *gpu);
 
-// Decodes frames and runs copies of sampleBytes samples into target, which
-// must be aligned to the sample size. Every frame must decode to numeric
-// elements of elementBytes or of whole samples, so elementBytes divides
-// sampleBytes. When elementBytes equals sampleBytes, the direct id/planar pfor
-// recipes for 1 or 2 bytes and the lanes recipes for 1, 2 or 4 bytes can decode
-// on the device when the frame has one chunk. Other graphs, including frames with multiple chunks, decode
-// completely into host staging before their samples are copied to the device.
-// Copies address at most 2^32 samples of the target and each route source.
-// The source limit depends on the route; an earlier CUDA failure may be
-// reported first.
+// Decode frames and copy samples of sampleBytes bytes into target. With no
+// copies there is nothing to decode. On Metal and Vulkan, target->offset
+// must align to sampleBytes. CUDA aligns the device address plus offset.
+// Vulkan also needs storage buffer offset alignment, which is at most 256.
+// Each frame must decode to numeric elements of elementBytes bytes or
+// whole samples. elementBytes must divide sampleBytes. When widths match,
+// single-chunk id>pfor and planar>zigzag>pfor frames with 1- or 2-byte
+// elements can decode on the device. So can single-chunk lanes frames
+// with 1-, 2- or 4-byte elements. Others decode into host staging. Copies
+// may address at most 2^32 samples in each frame and the target. An earlier
+// CUDA failure takes precedence.
 //
 // forceHost is NULL for automatic routing, or frameCount bytes. A nonzero byte
 // decodes that entire frame on the host before copying its samples to the GPU.
 //
-// CUDA queues work on target->stream and returns; Metal finishes before
-// returning. The caller may then reuse frames[], their bytes, copies[] and
-// forceHost[]. Keep the target and stream alive until queued work finishes.
-// A later CUDA call may report an earlier failure. Invalid arguments are
-// rejected before waiting on queued work. After any failure, the target's
+// status is NULL or frameCount bytes. With NULL, a frame that fails on the host
+// fails the call. Otherwise the call sets the byte of such a frame nonzero,
+// skips its copies and goes on with the other frames. Failures found on the
+// device still fail the call.
+//
+// CUDA decode queues work on target->stream and returns. Metal and Vulkan
+// finish before returning. The caller may then reuse frames[], their bytes,
+// copies[] and forceHost[]. Keep the target and CUDA stream alive until work
+// finishes. A later CUDA call may report an earlier failure. Malformed
+// arguments are rejected before waiting on queued work. A target beyond its
+// CUDA allocation is rejected after the wait. After any failure, the target's
 // contents are unspecified and earlier work may still write to it.
 GEOZL_API int geozl_gpu_decode(GeozlGpu *gpu, const GeozlGpuFrame frames[],
                                size_t frameCount, const GeozlGpuCopy copies[],
                                size_t copyCount, size_t sampleBytes,
                                size_t elementBytes,
                                const GeozlGpuTarget *target,
-                               const uint8_t forceHost[], char *error,
-                               size_t errorCapacity);
+                               const uint8_t forceHost[], uint8_t status[],
+                               char *error, size_t errorCapacity);
+
+// Waits for work queued by earlier decodes and reports the first pending
+// failure. Their targets and streams can then be freed or reused.
 GEOZL_API int geozl_gpu_synchronize(GeozlGpu *gpu, char *error,
                                     size_t errorCapacity);
 
 // Device memory for a target, owned by the caller. geozl_gpu_pointer returns
-// the CUdeviceptr or id<MTLBuffer> to pass as GeozlGpuTarget.memory. Allocation,
-// pointer access and free may run during a decode. Do not free a target until
-// queued work using it has finished.
+// the CUdeviceptr, id<MTLBuffer> or VkBuffer for GeozlGpuTarget.memory.
+// Vulkan targets must be allocated with geozl_gpu_alloc on the same device.
+// Allocation, pointer access and free may run during a decode. Do not free a
+// target until queued work using it has finished.
 GEOZL_API GeozlGpuMemory *geozl_gpu_alloc(GeozlGpu *gpu, size_t bytes,
                                           char *error, size_t errorCapacity);
 GEOZL_API void *geozl_gpu_pointer(const GeozlGpuMemory *memory);
 GEOZL_API void geozl_gpu_free(GeozlGpuMemory *memory);
+
+// Waits for this decoder's queued work, then copies bytes from the start of
+// memory into host dst. The allocation must come from geozl_gpu_alloc on the
+// same device, and bytes must fit. The caller must finish any writes queued
+// by another decoder first. Invalid arguments fail before the wait. A
+// concurrent decode, synchronize or download on this decoder also fails.
+GEOZL_API int geozl_gpu_download(GeozlGpu *gpu, const GeozlGpuMemory *memory,
+                                 void *dst, size_t bytes, char *error,
+                                 size_t errorCapacity);
 
 #if defined(__cplusplus)
 }

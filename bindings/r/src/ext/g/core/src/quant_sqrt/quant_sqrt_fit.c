@@ -128,8 +128,42 @@ static void widen(double *band, const void *src, int dtype, size_t width,
   }
 }
 
-int quant_sqrt_accum_push(quant_sqrt_accum *acc, const void *src, int dtype,
-                          size_t width, size_t height) {
+static int is_bits(const unsigned char *p, size_t eltWidth, uint64_t bits) {
+  switch (eltWidth) {
+  case 1:
+    return p[0] == (uint8_t)bits;
+  case 2: {
+    uint16_t v;
+    memcpy(&v, p, sizeof v);
+    return v == (uint16_t)bits;
+  }
+  case 4: {
+    uint32_t v;
+    memcpy(&v, p, sizeof v);
+    return v == (uint32_t)bits;
+  }
+  default: {
+    uint64_t v;
+    memcpy(&v, p, sizeof v);
+    return v == bits;
+  }
+  }
+}
+
+// A declared sentinel turns into NaN, so the non-finite test below drops every
+// block whose mask reaches it.
+static void hide_value(double *band, const void *src, int dtype, size_t width,
+                       size_t y0, size_t rows, uint64_t bits) {
+  const size_t w = quant_sqrt_width(dtype);
+  const unsigned char *p = (const unsigned char *)src + y0 * width * w;
+  for (size_t i = 0; i < rows * width; ++i)
+    if (is_bits(p + i * w, w, bits))
+      band[i] = NAN;
+}
+
+static int accum_push(quant_sqrt_accum *acc, const void *src, int dtype,
+                      size_t width, size_t height, int ignoreValue,
+                      uint64_t ignoredBits) {
   if (acc == NULL || src == NULL || !QSQ_DTYPE_OK(dtype))
     return 1;
   if (width < QSQ_BLK + 2 || height < QSQ_BLK + 2)
@@ -142,6 +176,8 @@ int quant_sqrt_accum_push(quant_sqrt_accum *acc, const void *src, int dtype,
 
   for (size_t by = 0; by < bh; ++by) {
     widen(band, src, dtype, width, by * QSQ_BLK, rows);
+    if (ignoreValue)
+      hide_value(band, src, dtype, width, by * QSQ_BLK, rows, ignoredBits);
     for (size_t bx = 0; bx < bw; ++bx) {
       double sum = 0.0, acc2 = 0.0;
       int bad = 0;
@@ -175,6 +211,11 @@ int quant_sqrt_accum_push(quant_sqrt_accum *acc, const void *src, int dtype,
   }
   free(band);
   return 0;
+}
+
+int quant_sqrt_accum_push(quant_sqrt_accum *acc, const void *src, int dtype,
+                          size_t width, size_t height) {
+  return accum_push(acc, src, dtype, width, height, 0, 0);
 }
 
 int quant_sqrt_accum_solve(const quant_sqrt_accum *acc, quant_sqrt_noise *out,
@@ -287,13 +328,20 @@ int quant_sqrt_accum_solve(const quant_sqrt_accum *acc, quant_sqrt_noise *out,
 }
 
 int quant_sqrt_fit(const void *src, int dtype, size_t width, size_t height,
-                   quant_sqrt_noise *out, char *err, size_t errSize) {
+                   int ignoreValue, uint64_t ignoredBits, quant_sqrt_noise *out,
+                   char *err, size_t errSize) {
   quant_sqrt_accum acc;
   quant_sqrt_accum_init(&acc);
   if (out != NULL)
     memset(out, 0, sizeof(*out));
-  if (quant_sqrt_accum_push(&acc, src, dtype, width, height) != 0) {
+  if (accum_push(&acc, src, dtype, width, height, ignoreValue, ignoredBits) !=
+      0) {
+    const int failed = acc.failed;
     quant_sqrt_accum_free(&acc);
+    if (failed)
+      return fail(err, errSize,
+                  "out of memory measuring blocks on a raster of %zux%zu",
+                  width, height);
     return fail(err, errSize,
                 "a raster of %zux%zu is too small to measure blocks on", width,
                 height);

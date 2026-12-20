@@ -10,7 +10,7 @@ If their counts are `n0` and `n1`, a valid frame has either `n0 == n1` or
 
 ## Codec header
 
-None.
+None. A decoder refuses a frame that carries one.
 
 ## Decoding
 

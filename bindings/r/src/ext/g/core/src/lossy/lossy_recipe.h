@@ -43,13 +43,19 @@ int geozl_lossy_parse(const char *s, geozl_lossy_recipe *out, char *err,
                       size_t errSize);
 
 // Fit missing SQRT A and B values from the raster. Other recipes are unchanged.
+// With ignoreValue set, a block that reads a sample whose bits equal
+// ignoredBits is skipped, as quant_sqrt_fit skips one that reads a non-finite
+// sample.
 int geozl_lossy_fit(geozl_lossy_recipe *r, const void *src, int dtype,
-                    size_t width, size_t nbElts, char *err, size_t errSize);
+                    size_t width, size_t nbElts, int ignoreValue,
+                    uint64_t ignoredBits, char *err, size_t errSize);
 
-// Resolve a parsed recipe against the input samples.
+// Resolve a parsed recipe against the input samples. With ignoreValue set,
+// samples whose bits equal ignoredBits are left out, as
+// geozl_lossy_check_domain leaves them out.
 int geozl_lossy_resolve(const geozl_lossy_recipe *r, const void *src, int dtype,
-                        size_t nbElts, geozl_lossy_plan *out, char *err,
-                        size_t errSize);
+                        size_t nbElts, int ignoreValue, uint64_t ignoredBits,
+                        geozl_lossy_plan *out, char *err, size_t errSize);
 
 // Refuse samples outside the domain used to resolve plan. This is a no-op for a
 // lossless plan and does not rebuild the quantizer parameters.

@@ -53,7 +53,8 @@ int geozl_lossy_parse(const char *s, geozl_lossy_recipe *out, char *err,
 }
 
 int geozl_lossy_fit(geozl_lossy_recipe *r, const void *src, int dtype,
-                    size_t width, size_t nbElts, char *err, size_t errSize) {
+                    size_t width, size_t nbElts, int ignoreValue,
+                    uint64_t ignoredBits, char *err, size_t errSize) {
   if (r == NULL)
     return geozl_recipe_fail(err, errSize, "no recipe to fit");
   if (r->family != GEOZL_LOSSY_SQRT || r->as.sqrt.have_ab)
@@ -63,8 +64,8 @@ int geozl_lossy_fit(geozl_lossy_recipe *r, const void *src, int dtype,
                 nbElts, width);
 
   quant_sqrt_noise curve;
-  if (quant_sqrt_fit(src, dtype, width, nbElts / width, &curve, err, errSize) !=
-      0)
+  if (quant_sqrt_fit(src, dtype, width, nbElts / width, ignoreValue,
+                     ignoredBits, &curve, err, errSize) != 0)
     return 1;
   r->as.sqrt.a = curve.a;
   r->as.sqrt.b = curve.b;
@@ -72,9 +73,12 @@ int geozl_lossy_fit(geozl_lossy_recipe *r, const void *src, int dtype,
   return 0;
 }
 
+static int scan_domain(geozl_lossy_plan *p, const void *src, int dtype,
+                       size_t nbElts, int ignoreValue, uint64_t ignoredBits);
+
 int geozl_lossy_resolve(const geozl_lossy_recipe *r, const void *src, int dtype,
-                        size_t nbElts, geozl_lossy_plan *out, char *err,
-                        size_t errSize) {
+                        size_t nbElts, int ignoreValue, uint64_t ignoredBits,
+                        geozl_lossy_plan *out, char *err, size_t errSize) {
   if (r == NULL || out == NULL)
     return geozl_recipe_fail(err, errSize, "no recipe to resolve");
   memset(out, 0, sizeof(*out));
@@ -85,7 +89,7 @@ int geozl_lossy_resolve(const geozl_lossy_recipe *r, const void *src, int dtype,
     return 0;
 
   case GEOZL_LOSSY_LINEAR: {
-    if (quant_linear_scan(src, dtype, nbElts, &out->domain.linear) != 0)
+    if (scan_domain(out, src, dtype, nbElts, ignoreValue, ignoredBits) != 0)
       return geozl_recipe_fail(err, errSize,
                   "the raster holds no finite sample to cut a grid against");
     return quant_linear_resolve(&r->as.linear, dtype, &out->domain.linear,
@@ -93,14 +97,14 @@ int geozl_lossy_resolve(const geozl_lossy_recipe *r, const void *src, int dtype,
   }
 
   case GEOZL_LOSSY_LOG: {
-    if (quant_log_scan(src, dtype, nbElts, &out->domain.log) != 0)
+    if (scan_domain(out, src, dtype, nbElts, ignoreValue, ignoredBits) != 0)
       return geozl_recipe_fail(err, errSize, "dtype %d is not a type quant_log knows", dtype);
     return quant_log_resolve(&r->as.log, dtype, &out->domain.log, &out->as.log,
                              err, errSize);
   }
 
   case GEOZL_LOSSY_SQRT: {
-    if (quant_sqrt_scan(src, dtype, nbElts, &out->domain.sqrt) != 0)
+    if (scan_domain(out, src, dtype, nbElts, ignoreValue, ignoredBits) != 0)
       return geozl_recipe_fail(err, errSize, "the raster holds no finite sample");
     // NULL curve: geozl_lossy_fit has already written one into the recipe, or
     // the recipe came with A and B, or quant_sqrt refuses.
@@ -216,6 +220,53 @@ static int scan_ignoring_value(const void *src, int dtype, size_t nbElts,
 }
 
 #undef DOMAIN_SCAN
+
+// The statistics p's family cuts its grid against. Without ignoreValue it is
+// that family's own scan. With it, the nodata node takes the sentinel out
+// before the quantizer, so the grid is cut without it.
+static int scan_domain(geozl_lossy_plan *p, const void *src, int dtype,
+                       size_t nbElts, int ignoreValue, uint64_t ignoredBits) {
+  if (!ignoreValue) {
+    switch (p->family) {
+    case GEOZL_LOSSY_LINEAR:
+      return quant_linear_scan(src, dtype, nbElts, &p->domain.linear);
+    case GEOZL_LOSSY_LOG:
+      return quant_log_scan(src, dtype, nbElts, &p->domain.log);
+    case GEOZL_LOSSY_SQRT:
+      return quant_sqrt_scan(src, dtype, nbElts, &p->domain.sqrt);
+    case GEOZL_LOSSY_NONE:
+      return 0;
+    }
+    return 1;
+  }
+  geozl_domain_stats sc;
+  if (scan_ignoring_value(src, dtype, nbElts, ignoredBits, &sc) != 0)
+    return 1;
+  // A tile of nothing but holes reaches the quantizer as the node's fill, all
+  // zeros, so that is the domain it is cut against.
+  if (!sc.haveFinite)
+    sc.lo = sc.hi = 0.0;
+  switch (p->family) {
+  case GEOZL_LOSSY_LINEAR:
+    p->domain.linear.maxAbs = sc.maxAbs;
+    p->domain.linear.anyNegative = sc.anyNegative;
+    return 0;
+  case GEOZL_LOSSY_LOG:
+    p->domain.log.minAbs = sc.minAbs;
+    p->domain.log.maxAbs = sc.maxAbs;
+    // quant_log_scan counts -inf as negative.
+    p->domain.log.anyNegative = sc.anyNegative || sc.anyNegativeInf;
+    return 0;
+  case GEOZL_LOSSY_SQRT:
+    p->domain.sqrt.lo = sc.lo;
+    p->domain.sqrt.hi = sc.hi;
+    p->domain.sqrt.anyNegative = sc.anyNegative;
+    return 0;
+  case GEOZL_LOSSY_NONE:
+    return 0;
+  }
+  return 1;
+}
 
 int geozl_lossy_check_domain(const geozl_lossy_plan *plan, const void *src,
                              int dtype, size_t nbElts, int ignoreValue,

@@ -35,7 +35,8 @@
 
 #include "openzl/shared/zs_xxhash.h"
 // disable clang-format on this third-party include
-// @nolint
+// @lint-ignore LINTIGNORE
+// @lint-ignore-every CLANGFORMAT (see T115674339)
 // clang-format off
 
 /*!

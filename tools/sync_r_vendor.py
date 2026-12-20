@@ -60,6 +60,7 @@ def sync(package: Path) -> None:
         copy(ROOT / "core" / part, vendor / "r" / part)
 
     geozl = ROOT / "extern" / "geozl"
+    copy(geozl / "VERSION", vendor / "g" / "VERSION")
     for part in ("CMakeLists.txt", "include", "src"):
         skip = ("gpu",) if part == "src" else ()
         copy(geozl / "core" / part, vendor / "g" / "core" / part, *skip)
