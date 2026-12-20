@@ -26,7 +26,26 @@ else
   actual_sha256=$(shasum -a 256 "$archive" | awk '{print $1}')
 fi
 [[ $actual_sha256 == "$curl_sha256" ]]
-tar -xf "$archive" -C "$work_dir"
+(cd "$work_dir" && cmake -E tar xf "$archive")
+
+# Windows uses Schannel, so HTTPS trusts the system certificate store, and
+# links the static C runtime like the rest of rumi.dll.
+case "$(uname -s)" in
+  MINGW* | MSYS* | CYGWIN*)
+    tls_options=(
+      -DCURL_USE_SCHANNEL=ON
+      -DCURL_USE_OPENSSL=OFF
+      -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded
+    )
+    ;;
+  *)
+    tls_options=(
+      -DCURL_USE_OPENSSL=ON
+      -DOPENSSL_USE_STATIC_LIBS=ON
+      -DOPENSSL_ROOT_DIR="${CONDA_PREFIX:?activate the build environment first}"
+    )
+    ;;
+esac
 
 # Karu only needs HTTP(S). Keep libcurl and OpenSSL out of the runtime
 # dependencies without pulling unused protocol libraries into the package.
@@ -42,8 +61,7 @@ cmake -S "$source_dir" -B "$work_dir/build" -G Ninja \
   -DBUILD_MISC_DOCS=OFF \
   -DBUILD_TESTING=OFF \
   -DHTTP_ONLY=ON \
-  -DCURL_USE_OPENSSL=ON \
-  -DOPENSSL_USE_STATIC_LIBS=ON \
+  "${tls_options[@]}" \
   -DCURL_ZLIB=OFF \
   -DCURL_BROTLI=OFF \
   -DCURL_ZSTD=OFF \
@@ -51,8 +69,7 @@ cmake -S "$source_dir" -B "$work_dir/build" -G Ninja \
   -DUSE_LIBIDN2=OFF \
   -DCURL_USE_LIBPSL=OFF \
   -DCURL_USE_LIBSSH2=OFF \
-  -DCURL_USE_GSSAPI=OFF \
-  -DOPENSSL_ROOT_DIR="${CONDA_PREFIX:?activate the build environment first}"
+  -DCURL_USE_GSSAPI=OFF
 
 cmake --build "$work_dir/build" --target libcurl_static
 cmake --install "$work_dir/build"

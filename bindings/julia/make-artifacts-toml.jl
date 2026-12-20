@@ -13,6 +13,8 @@ const PLATFORMS = [
      name = "linux-x86_64"),
     (properties = ["arch = \"aarch64\"", "os = \"macos\""],
      name = "macos-arm64"),
+    (properties = ["arch = \"x86_64\"", "os = \"windows\""],
+     name = "windows-x86_64"),
 ]
 const REQUESTED = length(ARGS) >= 3 ? Set(split(ARGS[3], ',')) :
                   Set(platform.name for platform in PLATFORMS)

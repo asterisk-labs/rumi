@@ -27,7 +27,8 @@ pip install rumi-eo
 - Python 3.11 to 3.15; runtime dependencies `numpy>=2` and `cffi>=1.17`. GeoZL is
   inside `librumi` and reached as `rumi.geozl`, so the `geozl` package is not needed.
   The import name is `rumi`, the distribution is `rumi-eo`.
-- Wheels exist for Linux x86-64 and macOS arm64. Windows is not supported.
+- Wheels exist for Linux x86-64, macOS arm64 and Windows x86-64. GPU decode needs
+  Linux with CUDA or macOS with Metal.
 - The binding loads `librumi` from `RUMI_LIB`, or the copy bundled under `rumi/_lib/`.
   Import fails when neither exists or when the native C interface
   does not match the binding. The pre-1.0 API version remains 1.

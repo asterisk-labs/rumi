@@ -59,6 +59,7 @@ needs.
 |----------|----------------|------------|
 | Linux x86-64 | wheel on PyPI | NVIDIA, through CUDA |
 | macOS arm64 | wheel on PyPI | Apple GPUs, through Metal |
+| Windows x86-64 | wheel on PyPI | none, CPU decode only |
 
 The wheels support Python 3.11 to 3.15 and also work without a GPU. The format may
 change before 1.0. See the [guide](https://asterisk.coop/rumi/), the

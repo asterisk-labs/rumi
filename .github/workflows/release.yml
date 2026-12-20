@@ -88,7 +88,7 @@ jobs:
           path: npm-dist/*.tgz
           if-no-files-found: error
 
-  # Match GeoZL/OpenZL wheel support. Linux targets manylinux_2_28.
+  # Linux targets manylinux_2_28. GPU decode ships on Linux and macOS only.
   build-lib-linux:
     name: librumi (linux-x86_64)
     needs: validate
@@ -195,6 +195,85 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: librumi-macos-arm64
+          path: staged/
+          if-no-files-found: error
+
+  # clang-cl because OpenZL does not build with cl. rumi.dll links libcurl
+  # (Schannel), OpenSSL and the C runtime statically, so it loads with only
+  # system DLLs and needs no repair step.
+  build-lib-windows:
+    name: librumi (windows-x86_64)
+    needs: validate
+    runs-on: windows-2025
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash -el {0}
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: true
+          persist-credentials: false
+      - name: Init native dependencies
+        run: |
+          git -C extern/geozl submodule update --init extern/openzl
+          git -C extern/geozl/extern/openzl submodule update --init deps/zstd deps/lz4
+      # OpenZL builds with the static C runtime, so OpenSSL must too.
+      - name: Build static OpenSSL
+        run: |
+          set -euo pipefail
+          vcpkg="$(cygpath -u "$VCPKG_INSTALLATION_ROOT")/vcpkg.exe"
+          "$vcpkg" install openssl:x64-windows-static
+          "$vcpkg" list openssl
+      - uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1.13.0
+        with:
+          arch: amd64
+      - uses: mamba-org/setup-micromamba@f457c30a868e4760d3a6fcea5f25dc655b8edf39 # v3.2.1
+        with:
+          environment-name: build
+          create-args: >-
+            python=3.12
+            cmake
+            ninja
+            make
+      - name: Build pinned static libcurl
+        run: CC=cl bash tools/build_static_curl.sh "$(cygpath -m "$RUNNER_TEMP")/curl"
+      - name: Build and stage library
+        run: |
+          set -euo pipefail
+          curl_root="$(cygpath -m "$RUNNER_TEMP")/curl"
+          openssl_root="$(cygpath -m "$VCPKG_INSTALLATION_ROOT")/installed/x64-windows-static"
+          make stage-lib STAGE_DIR=staged \
+            CMAKE_FLAGS="-DCMAKE_C_COMPILER=clang-cl \
+            -DCMAKE_CXX_COMPILER=clang-cl \
+            -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded \
+            -DCURL_ROOT=$curl_root \
+            -DCURL_DIR=$curl_root/lib/cmake/CURL \
+            -DCURL_USE_STATIC_LIBS=TRUE \
+            -DOPENSSL_ROOT_DIR=$openssl_root \
+            -DOPENSSL_USE_STATIC_LIBS=TRUE \
+            -DOPENSSL_MSVC_STATIC_RT=TRUE"
+          dependents=$(dumpbin -nologo -dependents staged/rumi.dll)
+          echo "$dependents"
+          if grep -Eiq 'lib(curl|ssl|crypto)|msvcp|vcruntime|ucrtbase|api-ms-win-crt' \
+              <<<"$dependents"; then
+            echo '::error::Windows librumi needs a DLL that Windows does not ship'
+            exit 1
+          fi
+          exports=$(dumpbin -nologo -exports staged/rumi.dll \
+            | awk 'NF == 4 && $1 ~ /^[0-9]+$/ && length($3) == 8 { print $4 }')
+          if [ -z "$exports" ]; then
+            echo '::error::Windows librumi exports no symbols'
+            exit 1
+          fi
+          if grep -Ev '^rumi_' <<<"$exports"; then
+            echo '::error::Windows librumi exports a private dependency symbol'
+            exit 1
+          fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: librumi-windows-x86_64
           path: staged/
           if-no-files-found: error
 
@@ -399,9 +478,105 @@ jobs:
           assert data.shape == (1, 1, 1, 1)
           PY
 
+  build-wheel-windows:
+    name: Wheel (windows-x86_64)
+    needs: [validate, build-lib-windows]
+    runs-on: windows-2025
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      # check-wheels compares the packaged notices with an LF checkout.
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: librumi-windows-x86_64
+          path: lib-bin/
+      - name: Bundle native library
+        run: |
+          mkdir -p bindings/python/rumi/_lib
+          cp -av lib-bin/rumi.dll bindings/python/rumi/_lib/
+      - name: Build wheel
+        run: |
+          set -euo pipefail
+          python -m pip install -q --upgrade pip build hatchling cffi wheel
+          python -m build --wheel --outdir wheelhouse-raw bindings/python
+          python -m wheel tags --python-tag py3 --abi-tag none \
+            --platform-tag win_amd64 --remove wheelhouse-raw/*.whl
+          mkdir -p wheelhouse
+          mv wheelhouse-raw/*.whl wheelhouse/
+          python bindings/python/check_wheel.py wheelhouse/*.whl
+      - name: Test installed wheel
+        run: |
+          set -euo pipefail
+          python -m venv wheel-test
+          source wheel-test/Scripts/activate
+          python -m pip install -q --upgrade pip
+          python -m pip install wheelhouse/*.whl
+          python -m pip install -q pytest
+          python -m pip install -q --index-url https://download.pytorch.org/whl/cpu 'torch==2.11.*'
+          python bindings/python/tests/smoke.py
+          python -m pytest bindings/python/tests -q
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: wheel-windows-x86_64
+          path: wheelhouse/*.whl
+          if-no-files-found: error
+
+  test-wheel-windows:
+    name: Wheel portability (Windows, Python ${{ matrix.python }})
+    needs: build-wheel-windows
+    runs-on: windows-2025
+    timeout-minutes: 10
+    # The py3-none wheel must install and read on every supported Python.
+    # HTTPS goes through Schannel and the Windows certificate store.
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ['3.11', '3.12', '3.13', '3.14', '3.15']
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: ${{ matrix.python }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: wheel-windows-x86_64
+          path: wheelhouse/
+      - name: Read a remote fixture without a CA override
+        run: |
+          python -m venv portability-test
+          source portability-test/Scripts/activate
+          python -m pip install -q --upgrade pip
+          python -m pip install wheelhouse/*.whl
+          env -u KARU_HTTP_CA_BUNDLE -u CURL_CA_BUNDLE -u SSL_CERT_FILE \
+            python - <<'PY'
+          import rumi
+
+          path = (
+              "hf://datasets/asterisk-labs/rumi-api-fixtures/"
+              "data/era5-t2m-00-time.rumi"
+          )
+          metadata = rumi.info(source=path)
+          data = rumi.read(
+              path, metadata.header, time=[0], window=(0, 0, 1, 1)
+          )
+          assert metadata.shape == (24, 1, 721, 1440)
+          assert data.shape == (1, 1, 1, 1)
+          PY
+
   check-wheels:
     name: Check release wheels
-    needs: [test-wheel-linux, test-wheel-macos]
+    needs: [test-wheel-linux, test-wheel-macos, test-wheel-windows]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -431,6 +606,7 @@ jobs:
               'macos arm64': lambda name: (
                   'macosx_11_0_arm64' in name and name.endswith('arm64.whl')
               ),
+              'windows x86_64': lambda name: name.endswith('-win_amd64.whl'),
           }
           for label, predicate in targets.items():
               if not any(predicate(name) for name in wheels):
@@ -515,6 +691,7 @@ jobs:
       - validate
       - build-lib-linux
       - build-lib-macos
+      - build-lib-windows
       - check-wheels
       - docs-examples
     if: startsWith(github.ref, 'refs/tags/v')
@@ -568,7 +745,7 @@ jobs:
 
   publish-pypi:
     name: Publish to PyPI
-    needs: [build-wheel-linux, build-wheel-macos, check-wheels, docs-examples]
+    needs: [build-wheel-linux, build-wheel-macos, build-wheel-windows, check-wheels, docs-examples]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-24.04
     timeout-minutes: 10

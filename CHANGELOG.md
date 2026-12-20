@@ -4,6 +4,14 @@ Notable user-visible changes are recorded here.
 
 ## [Unreleased]
 
+### Added
+
+- Windows x86-64 wheels on PyPI for Python 3.11 to 3.15, and a `librumi`
+  archive for Windows in each release, which Rumi.jl downloads. `rumi.dll`
+  links libcurl, OpenSSL and the C runtime statically, so it needs only DLLs
+  that Windows ships. HTTPS goes through Schannel and the Windows certificate
+  store. GPU decode is not available on Windows.
+
 ## [0.34.0] - 2026-12-19
 
 ### Added
