@@ -4,7 +4,7 @@ Licensed under the BSD 3-Clause License, see LICENSE.
 
 `librumi` statically links:
 
-  GeoZL 0.36.0            BSD 3-Clause     licenses/LICENSE.GeoZL
+  GeoZL 0.37.0            BSD 3-Clause     licenses/LICENSE.GeoZL
   OpenZL 0.3.0            BSD 3-Clause     licenses/LICENSE.OpenZL
   xxHash, in OpenZL       BSD 2-Clause     licenses/LICENSE.xxHash
   pdqsort, in OpenZL      zlib             licenses/LICENSE.pdqsort

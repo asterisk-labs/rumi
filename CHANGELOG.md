@@ -4,6 +4,10 @@ Notable user-visible changes are recorded here.
 
 ## [Unreleased]
 
+### Changed
+
+- Rumi now builds with GeoZL 0.37.0.
+
 ## [0.35.0] - 2026-12-20
 
 ### Added
