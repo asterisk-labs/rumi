@@ -4,6 +4,8 @@ Notable user-visible changes are recorded here.
 
 ## [Unreleased]
 
+## [0.35.0] - 2026-12-20
+
 ### Added
 
 - Windows x86-64 wheels on PyPI for Python 3.11 to 3.15, and a `librumi`
@@ -867,7 +869,8 @@ Notable user-visible changes are recorded here.
 - Reads use positional I/O and validate payload bounds before allocation.
 - Release wheels target Linux x86-64 and macOS arm64.
 
-[Unreleased]: https://github.com/asterisk-labs/rumi/compare/v0.34.0...HEAD
+[Unreleased]: https://github.com/asterisk-labs/rumi/compare/v0.35.0...HEAD
+[0.35.0]: https://github.com/asterisk-labs/rumi/compare/v0.34.0...v0.35.0
 [0.34.0]: https://github.com/asterisk-labs/rumi/compare/v0.33.0...v0.34.0
 [0.33.0]: https://github.com/asterisk-labs/rumi/compare/v0.32.1...v0.33.0
 [0.32.1]: https://github.com/asterisk-labs/rumi/compare/v0.32.0...v0.32.1
