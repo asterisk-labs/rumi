@@ -10,7 +10,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&family=League+Spartan:wght@300;400;500;600&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="../assets/css/reading.css?v=17">
+<link rel="stylesheet" href="../assets/css/reading.css?v=19">
 <link rel="stylesheet" href="../assets/css/notebook.css?v=1">
 </head>
 <body>
@@ -44,6 +44,7 @@
       <a href="../api.html">API</a>
       <a href="../examples.html" class="here">Examples</a>
       <a href="../spec.html">Spec</a>
+      <a href="../deck/index.html">Deck</a>
     </nav>
   </header>
   <main class="nb">
@@ -54,7 +55,7 @@
 <p>Sentinel-2 ships its bands as JPEG2000. The files are small, but decoding them is slow and it all happens on the CPU. In training you pay that cost on every read of every epoch, while the GPU waits for data.</p>
 <p>Rumi stores the same pixels, also lossless, in small chunks that the GPU can decode by itself. The CPU only reads the file and sends the compressed bytes.</p>
 <p>This notebook reads one whole scene into a GPU tensor with a single CPU thread, from JPEG2000, GeoTIFF and Rumi, and compares the time and the file size. Select a GPU runtime before you start. JPEG2000 takes a few minutes to finish.</p>
-<div class="nb-cell nb-form"><details><summary><span>Install</span><span class="nb-show">code</span></summary><pre><code class="language-python">%pip install -q "rumi-eo==0.28.1" "geozl==0.21.1" rasterio</code></pre></details></div>
+<div class="nb-cell nb-form"><details><summary><span>Install</span><span class="nb-show">code</span></summary><pre><code class="language-python">%pip install -q -U geozl rumi-eo rasterio</code></pre></details></div>
 <h2 class="part">The scene</h2>
 <p>Tile 32TPT over the Alps, 28 September 2023, with almost no clouds. We use the red, green and blue bands at 10 m, 10980x10980 pixels in <code>uint16</code>, about 723 MB uncompressed.</p>
 <div class="nb-cell"><pre><code class="language-python">import os
@@ -109,7 +110,7 @@ for name, recipe in (("pfor", "planar&gt;zigzag&gt;pfor"), ("pivco", "planar&gt;
         if frame.shape not in graphs:
             graphs[frame.shape] = geozl.graph(frame.data, recipe)
         frame.compressed = geozl.compress(frame.data, graph=graphs[frame.shape])
-    _, headers[name] = rumi.write(f"{name}.rumi", frames, bands=names, time=["2023-09-28T10:27:44Z"], crs=crs, transform=transform)
+    headers[name] = rumi.write(f"{name}.rumi", frames, bands=names, time=["2023-09-28T10:27:44Z"], crs=crs, transform=transform)
 os.sync()</code></pre></div>
 <h2 class="part">Compare</h2>
 <p>Each read ends when the tensor is ready on the GPU.</p>

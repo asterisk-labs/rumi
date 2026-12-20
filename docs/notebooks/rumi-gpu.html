@@ -10,7 +10,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&family=League+Spartan:wght@300;400;500;600&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="../assets/css/reading.css?v=17">
+<link rel="stylesheet" href="../assets/css/reading.css?v=19">
 <link rel="stylesheet" href="../assets/css/notebook.css?v=1">
 </head>
 <body>
@@ -44,6 +44,7 @@
       <a href="../api.html">API</a>
       <a href="../examples.html" class="here">Examples</a>
       <a href="../spec.html">Spec</a>
+      <a href="../deck/index.html">Deck</a>
     </nav>
   </header>
   <main class="nb">
@@ -52,7 +53,7 @@
       <h1>Rumi on a GPU</h1>
       <ul class="facts"><li>Python · GPU</li><li><a href="https://colab.research.google.com/github/asterisk-labs/rumi/blob/main/examples/rumi-gpu.ipynb" rel="noopener noreferrer">Open in Colab</a></li><li><a href="https://github.com/asterisk-labs/rumi/blob/main/examples/rumi-gpu.ipynb" rel="noopener noreferrer">Notebook on GitHub</a></li></ul>
 <p>This notebook writes a small Rumi image, reads a window directly into a CUDA tensor, and checks the result against the CPU reader. Select a GPU runtime before running it.</p>
-<div class="nb-cell"><pre><code class="language-python">%pip install -q --pre "geozl==0.20.0" "rumi-eo==0.27.0a4"</code></pre></div>
+<div class="nb-cell"><pre><code class="language-python">%pip install -q -U geozl rumi-eo</code></pre></div>
 <div class="nb-cell"><pre><code class="language-python">from pathlib import Path
 
 import geozl
@@ -80,8 +81,9 @@ for frame in frames:
     )
     frame.compressed = geozl.compress(frame.data, graph=graph)
 
-path, header = rumi.write(
-    Path("scene.rumi"),
+path = Path("scene.rumi")
+header = rumi.write(
+    path,
     frames,
     bands=["B2", "B3", "B4", "B8"],
     time=["2026-10-31"],
