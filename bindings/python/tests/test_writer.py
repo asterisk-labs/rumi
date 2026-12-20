@@ -374,7 +374,9 @@ def test_write_blob_round_trip(tmp_path):
 
 
 def test_write_expands_a_leading_tilde(tmp_path, monkeypatch):
+    # Windows expands ~ from USERPROFILE and ignores HOME.
     monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
     tf = make_frame()
     header = rumi.write("~/a.rumi", tf, **labels(tf))
     assert rumi.info(source=tmp_path / "a.rumi").header == header
