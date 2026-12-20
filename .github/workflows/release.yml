@@ -198,9 +198,10 @@ jobs:
           path: staged/
           if-no-files-found: error
 
-  # clang-cl because OpenZL does not build with cl. rumi.dll links libcurl
-  # (Schannel), OpenSSL and the C runtime statically, so it loads with only
-  # system DLLs and needs no repair step.
+  # clang-cl because OpenZL does not build with cl. Visual Studio's own copy,
+  # because its STL rejects the older LLVM the image also installs. rumi.dll
+  # links libcurl (Schannel), OpenSSL and the C runtime statically, so it
+  # loads with only system DLLs and needs no repair step.
   build-lib-windows:
     name: librumi (windows-x86_64)
     needs: validate
@@ -242,6 +243,14 @@ jobs:
       - name: Build and stage library
         run: |
           set -euo pipefail
+          llvm_bin="$(cygpath -u "$VCINSTALLDIR")/Tools/Llvm/x64/bin"
+          if [ ! -x "$llvm_bin/clang-cl.exe" ]; then
+            echo "::error::Visual Studio has no clang-cl in $llvm_bin"
+            exit 1
+          fi
+          export PATH="$llvm_bin:$PATH"
+          command -v clang-cl
+          clang-cl --version
           curl_root="$(cygpath -m "$RUNNER_TEMP")/curl"
           openssl_root="$(cygpath -m "$VCPKG_INSTALLATION_ROOT")/installed/x64-windows-static"
           make stage-lib STAGE_DIR=staged \
