@@ -19,7 +19,7 @@ frame without opening the file, so a read fetches and decodes only the frames it
 selection touches.
 
 This skill describes **rumi 0.36.0** (GeoZL 0.37.0, OpenZL
-`v0.3.0`, Karu 0.6.2).
+`v0.3.0`, Karu 0.6.3).
 Check `rumi.__version__`. If it differs, trust the installed source, `SPEC.md`
 and `CHANGELOG.md` over this file.
 

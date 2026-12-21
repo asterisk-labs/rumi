@@ -8,6 +8,10 @@ Notable user-visible changes are recorded here.
 
 - Linux arm64 wheels on PyPI, and a `librumi` archive for Linux arm64 that Rumi.jl downloads.
 
+### Changed
+
+- Rumi now builds with Karu 0.6.3.
+
 ## [0.36.0] - 2026-12-20
 
 ### Added

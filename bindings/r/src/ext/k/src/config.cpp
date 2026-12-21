@@ -1,19 +1,15 @@
 #include "config.hpp"
 
 #include "config_options.hpp"
+#include "platform.hpp"
 #include "text.hpp"
 #include "uri.hpp"
 
 #include <algorithm>
 #include <array>
 #include <charconv>
-#include <cstdlib>
 #include <filesystem>
 #include <limits>
-
-#ifdef _WIN32
-#include <windows.h>
-#endif
 
 namespace karu {
 namespace {
@@ -30,30 +26,6 @@ std::expected<Integer, std::string> parse_integer(std::string_view name, std::st
                                "], not '" + std::string(text) + "'");
     }
     return value;
-}
-
-// Values are kept as UTF-8. On Windows getenv returns them in the ANSI code
-// page, so they are read wide and converted.
-std::string environment(const char* name) {
-#ifdef _WIN32
-    const std::string_view narrow(name);
-    const std::wstring wide_name(narrow.begin(), narrow.end());
-    const wchar_t* value = _wgetenv(wide_name.c_str());
-    if (value == nullptr || *value == L'\0')
-        return {};
-    const std::wstring_view wide(value);
-    const int length = static_cast<int>(wide.size());
-    const int size =
-        WideCharToMultiByte(CP_UTF8, 0, wide.data(), length, nullptr, 0, nullptr, nullptr);
-    if (size <= 0)
-        return {};
-    std::string result(static_cast<std::size_t>(size), '\0');
-    WideCharToMultiByte(CP_UTF8, 0, wide.data(), length, result.data(), size, nullptr, nullptr);
-    return result;
-#else
-    const char* value = std::getenv(name);
-    return value == nullptr ? std::string() : std::string(value);
-#endif
 }
 
 // Defer malformed-header errors to request construction.
@@ -234,16 +206,16 @@ ConfigBuilder::ConfigBuilder(bool include_environment)
     // Later aliases in this table never override an earlier, more specific
     // spelling. Explicit builder values are held in a separate higher layer.
     config_options::for_each_environment([&](const char* name) {
-        std::string value = environment(name);
+        std::string value = os::environment(name);
         if (!value.empty())
             environment_.try_emplace(canonical_option_name(name), std::move(value));
     });
-    cache_directory_ = environment("XDG_CACHE_HOME");
+    cache_directory_ = os::environment("XDG_CACHE_HOME");
 #ifdef _WIN32
-    home_directory_ = environment("USERPROFILE");
-    app_data_directory_ = environment("APPDATA");
+    home_directory_ = os::environment("USERPROFILE");
+    app_data_directory_ = os::environment("APPDATA");
 #else
-    home_directory_ = environment("HOME");
+    home_directory_ = os::environment("HOME");
 #endif
 }
 

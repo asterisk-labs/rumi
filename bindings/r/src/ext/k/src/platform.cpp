@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cerrno>
+#include <cstdlib>
 #include <limits>
 #include <string>
 
@@ -41,6 +42,40 @@ int pid() {
     return ::_getpid();
 #else
     return static_cast<int>(::getpid());
+#endif
+}
+
+std::string environment(const char* name) {
+#ifdef _WIN32
+    // The C runtime's environment is a copy made at startup, one per runtime;
+    // the process environment is the one every runtime writes through.
+    const std::string_view narrow(name);
+    const std::wstring wide_name(narrow.begin(), narrow.end());
+    std::wstring wide;
+    DWORD size = GetEnvironmentVariableW(wide_name.c_str(), nullptr, 0);
+    // The value can grow between the two calls, so ask again until it fits.
+    while (size > 0) {
+        wide.resize(size);
+        const DWORD written = GetEnvironmentVariableW(wide_name.c_str(), wide.data(), size);
+        if (written < size) {
+            wide.resize(written);
+            break;
+        }
+        size = written;
+    }
+    if (wide.empty())
+        return {};
+    const int length = static_cast<int>(wide.size());
+    const int bytes =
+        WideCharToMultiByte(CP_UTF8, 0, wide.data(), length, nullptr, 0, nullptr, nullptr);
+    if (bytes <= 0)
+        return {};
+    std::string result(static_cast<std::size_t>(bytes), '\0');
+    WideCharToMultiByte(CP_UTF8, 0, wide.data(), length, result.data(), bytes, nullptr, nullptr);
+    return result;
+#else
+    const char* value = std::getenv(name);
+    return value == nullptr ? std::string() : std::string(value);
 #endif
 }
 

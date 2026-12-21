@@ -1,12 +1,12 @@
 #include "resolver.hpp"
 
+#include "../platform.hpp"
 #include "../text.hpp"
 
 #include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
-#include <cstdlib>
 #include <deque>
 #include <exception>
 #include <mutex>
@@ -36,8 +36,7 @@ constexpr std::size_t kMaxHosts = 256;
 bool proxy_environment_present() {
     for (const char* name :
          {"http_proxy", "https_proxy", "HTTPS_PROXY", "all_proxy", "ALL_PROXY"}) {
-        const char* value = std::getenv(name);
-        if (value != nullptr && *value != '\0')
+        if (!os::environment(name).empty())
             return true;
     }
     return false;

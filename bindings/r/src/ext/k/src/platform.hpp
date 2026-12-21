@@ -7,12 +7,18 @@
 #include <ctime>
 #include <expected>
 #include <filesystem>
+#include <string>
 #include <string_view>
 #include <system_error>
 
 namespace karu::os {
 
 int pid();
+
+// An environment variable as UTF-8, or empty when it is unset or empty. Windows
+// reads the process environment, so a value set after load by another C runtime,
+// such as the one Python or R uses, is seen.
+std::string environment(const char* name);
 
 // UTC broken-down time to Unix time.
 std::time_t timegm(std::tm& tm);

@@ -4,6 +4,12 @@ Notable user-visible changes are recorded here.
 
 ## [Unreleased]
 
+## [0.6.3] - 2026-12-21
+
+### Fixed
+
+- On Windows, a variable set after load by another C runtime, such as Python's or R's, is read.
+
 ## [0.6.2] - 2026-12-07
 
 ### Added
@@ -240,7 +246,8 @@ Notable user-visible changes are recorded here.
 
 First public release.
 
-[Unreleased]: https://github.com/asterisk-labs/karu/compare/v0.6.2...HEAD
+[Unreleased]: https://github.com/asterisk-labs/karu/compare/v0.6.3...HEAD
+[0.6.3]: https://github.com/asterisk-labs/karu/compare/v0.6.2...v0.6.3
 [0.6.2]: https://github.com/asterisk-labs/karu/compare/v0.6.1...v0.6.2
 [0.6.1]: https://github.com/asterisk-labs/karu/compare/v0.6.0...v0.6.1
 [0.6.0]: https://github.com/asterisk-labs/karu/compare/v0.5.1...v0.6.0
