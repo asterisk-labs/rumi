@@ -335,6 +335,55 @@ test("requires the canonical transform for an undefined CRS", async () => {
   );
 });
 
+// What pyproj writes for the MODIS grid and its sphere, without $schema.
+const SINUSOIDAL =
+  '{"type":"ProjectedCRS","name":"MODIS Sinusoidal","base_crs":{"type":"Geo' +
+  'graphicCRS","name":"unknown","datum":{"type":"GeodeticReferenceFrame","n' +
+  'ame":"unknown","ellipsoid":{"name":"unknown","radius":6371007.181}},"coo' +
+  'rdinate_system":{"subtype":"ellipsoidal","axis":[{"name":"Longitude","ab' +
+  'breviation":"lon","direction":"east","unit":"degree"},{"name":"Latitude"' +
+  ',"abbreviation":"lat","direction":"north","unit":"degree"}]}},"conversio' +
+  'n":{"name":"unknown","method":{"name":"Sinusoidal"},"parameters":[{"name' +
+  '":"Longitude of natural origin","value":0,"unit":"degree","id":{"authori' +
+  'ty":"EPSG","code":8802}},{"name":"False easting","value":0,"unit":"metre' +
+  '","id":{"authority":"EPSG","code":8806}},{"name":"False northing","value' +
+  '":0,"unit":"metre","id":{"authority":"EPSG","code":8807}}]},"coordinate_' +
+  'system":{"subtype":"Cartesian","axis":[{"name":"Easting","abbreviation":' +
+  '"E","direction":"east","unit":"metre"},{"name":"Northing","abbreviation"' +
+  ':"N","direction":"north","unit":"metre"}]}}';
+const SPHERE =
+  '{"type":"GeographicCRS","name":"MODIS Sphere","datum":{"type":"GeodeticR' +
+  'eferenceFrame","name":"unknown","ellipsoid":{"name":"unknown","radius":6' +
+  '371007.181}},"coordinate_system":{"subtype":"ellipsoidal","axis":[{"name' +
+  '":"Longitude","abbreviation":"lon","direction":"east","unit":"degree"},{' +
+  '"name":"Latitude","abbreviation":"lat","direction":"north","unit":"degre' +
+  'e"}]}}';
+
+test("reads a CRS that the trailer defines in PROJJSON", async () => {
+  const transform = [463.3127, 0, -20015109.354, 0, -463.3127, 10007554.677];
+  for (const [model, crs] of [[1, SINUSOIDAL], [2, SPHERE]]) {
+    const fixture = makeFileRumi({ transform, epsg: 32767, crs, model });
+    const info = (await openRumi(fixture.file, { decoder: identityDecoder })).info();
+    assert.equal(info.crs, crs);
+    assert.equal(info.epsg, null);
+    assert.deepEqual(info.transform, transform);
+  }
+});
+
+test("rejects a CRS definition the GeoKeys do not match", async () => {
+  const cases = [
+    [{ epsg: 32767 }, /trailer has none/],
+    [{ epsg: 32718, crs: SINUSOIDAL }, /GeoKeys do not name/],
+    [{ epsg: 32767, crs: "" }, /definition is empty/],
+    [{ epsg: 32767, crs: 'PROJCRS["MODIS Sinusoidal"]' }, /not a PROJJSON object/],
+    [{ epsg: 32767, crs: '{"name":"a\u0000b"}' }, /contains NUL/],
+  ];
+  for (const [options, message] of cases) {
+    const fixture = makeFileRumi(options);
+    await assert.rejects(() => openRumi(fixture.file, { decoder: identityDecoder }), message);
+  }
+});
+
 test("validates EPSG codes and their model type", async () => {
   for (const epsg of [1025, 32718]) {
     const fixture = makeFileRumi({ epsg: 4326 });

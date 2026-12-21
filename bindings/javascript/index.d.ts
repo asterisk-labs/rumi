@@ -83,6 +83,7 @@ export interface OpenOptions {
 export interface RumiGeoreferencing {
   readonly transform: readonly [number, number, number, number, number, number] | null;
   readonly epsg: number | null;
+  /** "EPSG:<code>", or the PROJJSON text of a CRS with no EPSG code. */
   readonly crs: string | null;
   readonly pixelIsPoint: boolean;
 }

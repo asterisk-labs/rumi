@@ -3,6 +3,9 @@ import { epsgKind } from "./epsg.js";
 import { readExact } from "./source.js";
 import { readTrailer } from "./trailer.js";
 
+// GeoTIFF's user-defined value, for a CRS with no EPSG code.
+const USER_DEFINED = 32767;
+
 const FILE_HEADER_SIZE = 16;
 const IFD_OFFSET = 16;
 const IFD_ENTRIES = 13;
@@ -202,6 +205,7 @@ export async function externalHeaderFromFile(source, {
     throw new Error("invalid Rumi GeoKey directory");
   }
   let epsg = null;
+  let userDefined = false;
   if (model === 0) {
     if (crsKey !== 2048 || epsgValue !== 0) throw new Error("invalid undefined Rumi CRS");
     const identity = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1];
@@ -209,13 +213,18 @@ export async function externalHeaderFromFile(source, {
       throw new Error("undefined Rumi georeferencing must use the identity transform");
     }
   } else if ((model === 1 && crsKey === 3072) || (model === 2 && crsKey === 2048)) {
-    if (epsgValue < 1024 || epsgValue > 32766) throw new Error("Rumi EPSG code is out of range");
-    const kind = epsgKind(epsgValue);
-    if (kind === undefined) throw new Error(`EPSG:${epsgValue} is not a supported geographic or projected CRS`);
-    if ((model === 1) !== (kind === "projected")) {
-      throw new Error(`Rumi GeoKey model disagrees with EPSG:${epsgValue}`);
+    // 32767 names the CRS the trailer defines; it is checked once read.
+    if (epsgValue === USER_DEFINED) {
+      userDefined = true;
+    } else {
+      if (epsgValue < 1024 || epsgValue > 32766) throw new Error("Rumi EPSG code is out of range");
+      const kind = epsgKind(epsgValue);
+      if (kind === undefined) throw new Error(`EPSG:${epsgValue} is not a supported geographic or projected CRS`);
+      if ((model === 1) !== (kind === "projected")) {
+        throw new Error(`Rumi GeoKey model disagrees with EPSG:${epsgValue}`);
+      }
+      epsg = epsgValue;
     }
-    epsg = epsgValue;
   } else {
     throw new Error("Rumi GeoKey model and CRS key disagree");
   }
@@ -267,14 +276,20 @@ export async function externalHeaderFromFile(source, {
     maxMetadataBytes,
     maxTimeCoordinates,
   );
+  if (userDefined && trailer.crs === null) {
+    throw new Error("Rumi GeoKeys name a CRS the trailer defines, but the trailer has none");
+  }
+  if (!userDefined && trailer.crs !== null) {
+    throw new Error("Rumi trailer defines a CRS the GeoKeys do not name");
+  }
   return {
     header: makeExternalHeader(fields, counts),
     metadata: Object.freeze({
-      transform: epsg === null
+      transform: model === 0
         ? null
         : Object.freeze([matrix[0], matrix[1], matrix[3], matrix[4], matrix[5], matrix[7]]),
       epsg,
-      crs: epsg === null ? null : `EPSG:${epsg}`,
+      crs: userDefined ? trailer.crs : epsg === null ? null : `EPSG:${epsg}`,
       pixelIsPoint: raster === 2,
       bands: trailer.bands,
       time: trailer.time,

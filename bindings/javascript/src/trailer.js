@@ -1,7 +1,9 @@
 import { readExact, sourceSize } from "./source.js";
 
 const MAGIC = 0x4c494154;
+// Version 2 ends with the PROJJSON of a CRS that has no EPSG code.
 const VERSION = 1;
+const VERSION_CRS = 2;
 const FIXED_SIZE = 22;
 const INT64_MIN = -(1n << 63n);
 const INT64_MAX = (1n << 63n) - 1n;
@@ -78,7 +80,10 @@ export async function readTrailer(
   const prefix = take(6);
   const prefixView = new DataView(prefix.buffer, prefix.byteOffset, prefix.byteLength);
   if (prefixView.getUint32(0, true) !== MAGIC) throw new Error("invalid Rumi trailer magic");
-  if (prefixView.getUint16(4, true) !== VERSION) throw new Error("unsupported Rumi trailer version");
+  const version = prefixView.getUint16(4, true);
+  if (version !== VERSION && version !== VERSION_CRS) {
+    throw new Error("unsupported Rumi trailer version");
+  }
 
   const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
   const texts = [];
@@ -121,6 +126,25 @@ export async function readTrailer(
   }
   const packedLength = Math.ceil(coordinateCount * timeBits / 8);
   const packed = take(packedLength);
+  let crs = null;
+  if (version === VERSION_CRS) {
+    const lengthBytes = take(2);
+    const length = new DataView(
+      lengthBytes.buffer,
+      lengthBytes.byteOffset,
+      lengthBytes.byteLength,
+    ).getUint16(0, true);
+    if (length === 0) throw new Error("Rumi CRS definition is empty");
+    try {
+      crs = decoder.decode(take(length));
+    } catch {
+      throw new Error("Rumi CRS definition is not valid UTF-8");
+    }
+    if (crs.includes("\0")) throw new Error("Rumi CRS definition contains NUL");
+    if (!crs.startsWith("{") || !crs.endsWith("}")) {
+      throw new Error("Rumi CRS definition is not a PROJJSON object");
+    }
+  }
   if (cursor !== bytes.byteLength) throw new Error("Rumi file has bytes after its trailer");
   const spare = packedLength * 8 - coordinateCount * timeBits;
   if (spare !== 0 && (packed[packedLength - 1] >> (8 - spare)) !== 0) {
@@ -177,6 +201,7 @@ export async function readTrailer(
     bands: Object.freeze(texts),
     time: freezeTime(timeKind, seconds),
     timeKind,
+    crs,
     end: offset + BigInt(cursor),
   });
 }

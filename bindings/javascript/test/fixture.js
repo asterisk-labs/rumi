@@ -220,7 +220,7 @@ function bigBitLength(value) {
   return bits;
 }
 
-function makeTrailer(bandTexts, timeKind, timeCoordinates) {
+function makeTrailer(bandTexts, timeKind, timeCoordinates, crs = null) {
   const encoder = new TextEncoder();
   const encodedTexts = bandTexts.map((text) => encoder.encode(text));
   const scale = timeCoordinates.every((value) => value % 86400n === 0n) ? 86400n : 1n;
@@ -235,10 +235,12 @@ function makeTrailer(bandTexts, timeKind, timeCoordinates) {
   const timeBits = packed.reduce((bits, value) => Math.max(bits, bigBitLength(value)), 0);
   const packedLength = Math.ceil(packed.length * timeBits / 8);
   const textLength = encodedTexts.reduce((size, text) => size + 2 + text.length, 0);
-  const bytes = new Uint8Array(6 + textLength + 22 + packedLength);
+  const definition = crs === null ? null : encoder.encode(crs);
+  const crsLength = definition === null ? 0 : 2 + definition.length;
+  const bytes = new Uint8Array(6 + textLength + 22 + packedLength + crsLength);
   const view = new DataView(bytes.buffer);
   bytes.set([0x54, 0x41, 0x49, 0x4c]);
-  view.setUint16(4, 1, true);
+  view.setUint16(4, definition === null ? 1 : 2, true);
   let cursor = 6;
   for (const text of encodedTexts) {
     view.setUint16(cursor, text.length, true);
@@ -261,6 +263,11 @@ function makeTrailer(bandTexts, timeKind, timeCoordinates) {
       bytes[cursor + first + byte] |= Number((shifted >> BigInt(byte * 8)) & 0xffn);
     }
   }
+  if (definition !== null) {
+    cursor += packedLength;
+    view.setUint16(cursor, definition.length, true);
+    bytes.set(definition, cursor + 2);
+  }
   return bytes;
 }
 
@@ -276,6 +283,8 @@ export function makeFileRumi(options = {}) {
     frameUnit = 3,
     transform: affine = [1, 0, 0, 0, 1, 0],
     epsg = null,
+    crs = null,
+    model: crsModel = 1,
     pixelIsPoint = false,
   } = options;
   const bandTexts = options.bandTexts
@@ -287,7 +296,7 @@ export function makeFileRumi(options = {}) {
       const start = 1700000001n + BigInt(time * 86400);
       return [start, start + 3600n];
     }).flat());
-  const trailer = makeTrailer(bandTexts, timeKind, timeCoordinates);
+  const trailer = makeTrailer(bandTexts, timeKind, timeCoordinates, crs);
   const counts = fixture.frames.map((frame) => frame.byteLength);
   const base = baseOffset(bands, counts.length);
   const offsets = [];
@@ -299,7 +308,7 @@ export function makeFileRumi(options = {}) {
 
   const [a, b, c, d, e, f] = affine;
   const transform = [a, b, 0, c, d, e, 0, f, 0, 0, 0, 0, 0, 0, 0, 1];
-  const model = epsg === null ? 0 : epsg === 4326 ? 2 : 1;
+  const model = epsg === null ? 0 : epsg === 32767 ? crsModel : epsg === 4326 ? 2 : 1;
   const crsKey = model === 1 ? 3072 : 2048;
   const geokeys = [
     1, 1, 0, 3,
