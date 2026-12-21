@@ -1,8 +1,8 @@
 # rumi
 
-- Specification 1.0.0
+- Specification 1.1.0
 - Status Stable
-- Date 2026-11-15
+- Date 2026-12-20
 - License BSD-3-Clause
 
 rumi is stateless raster storage for AI4EO. Its GeoTIFF-inspired format stores
@@ -23,7 +23,8 @@ The format has the following properties:
   and contiguous frame data.
 - **Fixed-size georeferencing.** Stores an EPSG CRS and affine transform in a
   160-byte block derived from GeoTIFF tags, with a defined value for
-  ungeoreferenced rasters.
+  ungeoreferenced rasters. A CRS with no EPSG code is defined in PROJJSON in
+  the trailer, so the block keeps its size.
 
 The filename extension for the format is `.rumi`.
 
@@ -506,14 +507,16 @@ The third row MUST be zero.
 
 ### GeoKeyDirectoryTag
 
-rumi represents a CRS by EPSG code. `GeoKeyDirectoryTag` contains a four-short
-header followed by three four-short keys, for a total of 16 shorts.
+rumi represents a CRS by EPSG code, or by `32767` and a
+[definition](#crs-without-an-epsg-code) in the trailer. `GeoKeyDirectoryTag`
+contains a four-short header followed by three four-short keys, for a total of
+16 shorts.
 
 | key                                           | id           | value                               |
 | --------------------------------------------- | ------------ | ----------------------------------- |
 | GTModelTypeGeoKey                             | 1024         | `1` projected or `2` geographic     |
 | GTRasterTypeGeoKey                            | 1025         | `1` PixelIsArea or `2` PixelIsPoint |
-| GeographicTypeGeoKey or ProjectedCSTypeGeoKey | 2048 or 3072 | EPSG code                           |
+| GeographicTypeGeoKey or ProjectedCSTypeGeoKey | 2048 or 3072 | EPSG code or `32767`                |
 
 The four-short header MUST be `(1, 1, 0, 3)`. Each key is stored as
 `(key_id, 0, 1, value)`, in the order shown above.
@@ -525,6 +528,24 @@ registry and fall between `1024` and `32766`.
 A writer MUST obtain the CRS type from the EPSG registry or a PROJ database. It
 MUST NOT infer the type from the numeric code. A reader obtains the type from
 `GTModelTypeGeoKey`.
+
+### CRS without an EPSG code
+
+A CRS that the EPSG registry does not define, such as `ESRI:54009` or the
+MODIS sinusoidal grid, stores `32767`, GeoTIFF's user-defined value, in the CRS
+key, and the trailer carries its [definition](#crs-definition). Unlike GeoTIFF,
+no other GeoKey describes it. The two tags keep their 160 bytes, so the header
+and every frame offset are those of the same raster with an EPSG code.
+
+`GTModelTypeGeoKey` is `2` for a geographic definition and `1` for a projected
+one, and the CRS key follows it as above. The transform keeps GeoTIFF's axis
+order, `x` east or longitude and `y` north or latitude, whatever order the
+definition gives its axes. A reader MUST reject a file whose CRS key holds
+`32767` without a CRS definition in the trailer, or whose trailer has a CRS
+definition while the CRS key holds anything else.
+
+A writer SHOULD store the EPSG code instead when the CRS is equal to one in
+the EPSG registry it knows, so readers without PROJ still identify it.
 
 ### Undefined georeferencing
 
@@ -552,31 +573,33 @@ transformation matrix.
 
 The two tags always occupy 160 bytes.
 
-No other CRS representation is permitted. This excludes WKT, PROJ strings,
-ESRI codes, user-defined CRS values, engineering, compound and vertical CRSs,
-and coordinate epochs.
+No other CRS representation is permitted. This excludes WKT, PROJ strings, the
+GeoKeys GeoTIFF uses to build a user-defined CRS, engineering, compound and
+vertical CRSs, and coordinate epochs.
 
 ## Trailer
 
 Every rumi file ends with one trailer. It begins immediately after the last
-frame, and the file ends immediately after it. The trailer describes every band
-and labels every time step.
+frame, and the file ends immediately after it. The trailer describes every band,
+labels every time step and, in version 2, defines a CRS with no EPSG code.
 
 The trailer follows the frame data so that its size never moves a frame. A
 reader MUST NOT use it to locate, decode, or convert frames. The external header
 contains no band descriptions or time coordinates.
 
 ```text
-+----------------+---------------+-------------+-------------------------------+
-| magic, version | band_texts[B] | time fields | time_residuals[C]             |
-+----------------+---------------+-------------+-------------------------------+
-  6 bytes          S bytes         22 bytes      ceil(C * time_bits / 8) bytes
++----------------+---------------+-------------+--------------------------+------------+
+| magic, version | band_texts[B] | time fields | time_residuals[C]        | crs        |
++----------------+---------------+-------------+--------------------------+------------+
+  6 bytes          S bytes         22 bytes      ceil(C * time_bits / 8)    version 2:
+                                                 bytes                      2 + n bytes
 ```
 
 `S` is the size of the band texts, defined in
-[Band descriptions](#band-descriptions). The trailer size MUST be exactly
-`28 + S + ceil(C * time_bits / 8)` bytes and MUST contain no padding. All
-multi-byte fields are little-endian.
+[Band descriptions](#band-descriptions), and `n` the size of the
+[CRS definition](#crs-definition). The trailer size MUST be exactly
+`28 + S + ceil(C * time_bits / 8)` bytes in version 1, and `2 + n` more in
+version 2. It MUST contain no padding. All multi-byte fields are little-endian.
 
 ### Magic and version
 
@@ -588,8 +611,11 @@ multi-byte fields are little-endian.
 The four magic bytes spell ASCII `TAIL`: `54 41 49 4C`. Read as a little-endian
 `uint32`, they equal `0x4C494154`. A reader MUST reject any other value.
 
-The current trailer version is `1`. A reader that implements version `1` MUST
-reject any other value.
+The trailer version is `2` when the trailer ends with a CRS definition and `1`
+otherwise. A writer MUST NOT write version `2` without one, so a reader that
+implements only version `1` reads every file whose CRS has an EPSG code. A
+reader that implements version `1` MUST reject any other value. A reader that
+implements version `2` MUST accept `1` and `2` and reject any other value.
 
 ### Band descriptions
 
@@ -741,6 +767,32 @@ residual(i) = packed(i) >> 1              if packed(i) is even
               -((packed(i) >> 1) + 1)     otherwise
 time(i)     = time_epoch + i * time_step + residual(i)
 ```
+
+### CRS definition
+
+A version 2 trailer ends with the definition of a CRS that has no EPSG code,
+stored as its length `n`, at least 1, followed by `n` bytes.
+
+| size | type   | name |
+| ---- | ------ | ---- |
+| 2    | uint16 | n    |
+| n    | bytes  | crs  |
+
+The definition is [PROJJSON](https://proj.org/specifications/projjson.html), the
+JSON encoding of the ISO 19162:2019 (WKT2) CRS model that PROJ defines. A
+writer MUST store one JSON object, with nothing before its opening `{` or after
+its closing `}`, that describes a two-dimensional geographic or projected CRS,
+or such a CRS bound to a transformation, whose type agrees with
+`GTModelTypeGeoKey`.
+
+A reader MUST reject a definition that is empty, is not valid UTF-8, contains
+the byte `0x00`, or does not start with `{` and end with `}`. It need not parse
+the JSON; telling what the definition describes takes PROJ or an equivalent.
+The bytes are not canonical: two definitions of one CRS may differ.
+
+This paragraph is informative. PROJ writes the MODIS sinusoidal grid in about
+1 KB of PROJJSON, which GeoParquet, GeoArrow and STAC `proj:projjson` take as
+it is.
 
 ## Header blob
 
@@ -934,11 +986,13 @@ offset[k] = base_frame_offset
 ## Resource limits
 
 A reader MUST check derived sizes before allocating memory or decoding a frame.
-This includes the band text lengths and the coordinate count `C` in the trailer.
+This includes the band text lengths, the CRS definition length and the
+coordinate count `C` in the trailer.
 An operation that exceeds the reader's resource limits MUST fail before the
 allocation or decode. This does not make the rumi file invalid.
 
 ## Changelog
 
+- 1.1.0. A CRS with no EPSG code is stored as PROJJSON in a version 2 trailer.
 - 1.0.0. First stable version.
 - 0.1.0. Initial draft.

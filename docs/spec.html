@@ -62,9 +62,9 @@
       <h1>Specification</h1>
       <!-- RUMI_SPEC_FACTS_START -->
 <ul class="facts">
-<li>Specification 1.0.0</li>
+<li>Specification 1.1.0</li>
 <li>Status Stable</li>
-<li>Date 2026-11-15</li>
+<li>Date 2026-12-20</li>
 <li>License BSD-3-Clause</li>
 </ul>
 <!-- RUMI_SPEC_FACTS_END -->
@@ -95,7 +95,8 @@ a trailer after the frame data.</li>
 and contiguous frame data.</li>
 <li><strong>Fixed-size georeferencing.</strong> Stores an EPSG CRS and affine transform in a
 160-byte block derived from GeoTIFF tags, with a defined value for
-ungeoreferenced rasters.</li>
+ungeoreferenced rasters. A CRS with no EPSG code is defined in PROJJSON in
+the trailer, so the block keeps its size.</li>
 </ul>
 <p>The filename extension for the format is <code>.rumi</code>.</p>
 <p><img src="img/rumi-layout.svg" alt="A raster array is encoded as a rumi file and a rumi header blob" /></p>
@@ -859,8 +860,10 @@ col_rot  y_res    0  y_origin
 </code></pre>
 <p>The third row MUST be zero.</p>
 <h3 id="geokeydirectorytag">GeoKeyDirectoryTag</h3>
-<p>rumi represents a CRS by EPSG code. <code>GeoKeyDirectoryTag</code> contains a four-short
-header followed by three four-short keys, for a total of 16 shorts.</p>
+<p>rumi represents a CRS by EPSG code, or by <code>32767</code> and a
+<a href="#crs-without-an-epsg-code">definition</a> in the trailer. <code>GeoKeyDirectoryTag</code>
+contains a four-short header followed by three four-short keys, for a total of
+16 shorts.</p>
 <table class="spec">
 <thead>
 <tr>
@@ -883,7 +886,7 @@ header followed by three four-short keys, for a total of 16 shorts.</p>
 <tr>
 <td>GeographicTypeGeoKey or ProjectedCSTypeGeoKey</td>
 <td>2048 or 3072</td>
-<td>EPSG code</td>
+<td>EPSG code or <code>32767</code></td>
 </tr>
 </tbody>
 </table>
@@ -895,6 +898,20 @@ registry and fall between <code>1024</code> and <code>32766</code>.</p>
 <p>A writer MUST obtain the CRS type from the EPSG registry or a PROJ database. It
 MUST NOT infer the type from the numeric code. A reader obtains the type from
 <code>GTModelTypeGeoKey</code>.</p>
+<h3 id="crs-without-an-epsg-code">CRS without an EPSG code</h3>
+<p>A CRS that the EPSG registry does not define, such as <code>ESRI:54009</code> or the
+MODIS sinusoidal grid, stores <code>32767</code>, GeoTIFF's user-defined value, in the CRS
+key, and the trailer carries its <a href="#crs-definition">definition</a>. Unlike GeoTIFF,
+no other GeoKey describes it. The two tags keep their 160 bytes, so the header
+and every frame offset are those of the same raster with an EPSG code.</p>
+<p><code>GTModelTypeGeoKey</code> is <code>2</code> for a geographic definition and <code>1</code> for a projected
+one, and the CRS key follows it as above. The transform keeps GeoTIFF's axis
+order, <code>x</code> east or longitude and <code>y</code> north or latitude, whatever order the
+definition gives its axes. A reader MUST reject a file whose CRS key holds
+<code>32767</code> without a CRS definition in the trailer, or whose trailer has a CRS
+definition while the CRS key holds anything else.</p>
+<p>A writer SHOULD store the EPSG code instead when the CRS is equal to one in
+the EPSG registry it knows, so readers without PROJ still identify it.</p>
 <h3 id="undefined-georeferencing">Undefined georeferencing</h3>
 <p>An ungeoreferenced file still carries both georeferencing tags.</p>
 <p><code>ModelTransformationTag</code> uses the following matrix.</p>
@@ -933,25 +950,27 @@ MUST NOT infer the type from the numeric code. A reader obtains the type from
 <p>A reader MUST interpret <code>GTModelTypeGeoKey = 0</code> as no CRS and MUST ignore the
 transformation matrix.</p>
 <p>The two tags always occupy 160 bytes.</p>
-<p>No other CRS representation is permitted. This excludes WKT, PROJ strings,
-ESRI codes, user-defined CRS values, engineering, compound and vertical CRSs,
-and coordinate epochs.</p>
+<p>No other CRS representation is permitted. This excludes WKT, PROJ strings, the
+GeoKeys GeoTIFF uses to build a user-defined CRS, engineering, compound and
+vertical CRSs, and coordinate epochs.</p>
 <h2 class="part" id="trailer">Trailer</h2>
 <p>Every rumi file ends with one trailer. It begins immediately after the last
-frame, and the file ends immediately after it. The trailer describes every band
-and labels every time step.</p>
+frame, and the file ends immediately after it. The trailer describes every band,
+labels every time step and, in version 2, defines a CRS with no EPSG code.</p>
 <p>The trailer follows the frame data so that its size never moves a frame. A
 reader MUST NOT use it to locate, decode, or convert frames. The external header
 contains no band descriptions or time coordinates.</p>
-<pre><code class="language-text">+----------------+---------------+-------------+-------------------------------+
-| magic, version | band_texts[B] | time fields | time_residuals[C]             |
-+----------------+---------------+-------------+-------------------------------+
-  6 bytes          S bytes         22 bytes      ceil(C * time_bits / 8) bytes
+<pre><code class="language-text">+----------------+---------------+-------------+--------------------------+------------+
+| magic, version | band_texts[B] | time fields | time_residuals[C]        | crs        |
++----------------+---------------+-------------+--------------------------+------------+
+  6 bytes          S bytes         22 bytes      ceil(C * time_bits / 8)    version 2:
+                                                 bytes                      2 + n bytes
 </code></pre>
 <p><code>S</code> is the size of the band texts, defined in
-<a href="#band-descriptions">Band descriptions</a>. The trailer size MUST be exactly
-<code>28 + S + ceil(C * time_bits / 8)</code> bytes and MUST contain no padding. All
-multi-byte fields are little-endian.</p>
+<a href="#band-descriptions">Band descriptions</a>, and <code>n</code> the size of the
+<a href="#crs-definition">CRS definition</a>. The trailer size MUST be exactly
+<code>28 + S + ceil(C * time_bits / 8)</code> bytes in version 1, and <code>2 + n</code> more in
+version 2. It MUST contain no padding. All multi-byte fields are little-endian.</p>
 <h3 id="magic-and-version">Magic and version</h3>
 <table class="spec">
 <thead>
@@ -979,8 +998,11 @@ multi-byte fields are little-endian.</p>
 </table>
 <p>The four magic bytes spell ASCII <code>TAIL</code>: <code>54 41 49 4C</code>. Read as a little-endian
 <code>uint32</code>, they equal <code>0x4C494154</code>. A reader MUST reject any other value.</p>
-<p>The current trailer version is <code>1</code>. A reader that implements version <code>1</code> MUST
-reject any other value.</p>
+<p>The trailer version is <code>2</code> when the trailer ends with a CRS definition and <code>1</code>
+otherwise. A writer MUST NOT write version <code>2</code> without one, so a reader that
+implements only version <code>1</code> reads every file whose CRS has an EPSG code. A
+reader that implements version <code>1</code> MUST reject any other value. A reader that
+implements version <code>2</code> MUST accept <code>1</code> and <code>2</code> and reject any other value.</p>
 <h3 id="band-descriptions">Band descriptions</h3>
 <p>The version is followed by one text for each of the <code>B</code> bands, in band order.
 Each text is stored as its length in bytes followed by the bytes themselves.</p>
@@ -1145,6 +1167,43 @@ the ordering required by <code>time_type</code>.</p>
               -((packed(i) &gt;&gt; 1) + 1)     otherwise
 time(i)     = time_epoch + i * time_step + residual(i)
 </code></pre>
+<h3 id="crs-definition">CRS definition</h3>
+<p>A version 2 trailer ends with the definition of a CRS that has no EPSG code,
+stored as its length <code>n</code>, at least 1, followed by <code>n</code> bytes.</p>
+<table class="spec">
+<thead>
+<tr>
+<th>size</th>
+<th>type</th>
+<th>name</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>2</td>
+<td>uint16</td>
+<td>n</td>
+</tr>
+<tr>
+<td>n</td>
+<td>bytes</td>
+<td>crs</td>
+</tr>
+</tbody>
+</table>
+<p>The definition is <a href="https://proj.org/specifications/projjson.html">PROJJSON</a>, the
+JSON encoding of the ISO 19162:2019 (WKT2) CRS model that PROJ defines. A
+writer MUST store one JSON object, with nothing before its opening <code>{</code> or after
+its closing <code>}</code>, that describes a two-dimensional geographic or projected CRS,
+or such a CRS bound to a transformation, whose type agrees with
+<code>GTModelTypeGeoKey</code>.</p>
+<p>A reader MUST reject a definition that is empty, is not valid UTF-8, contains
+the byte <code>0x00</code>, or does not start with <code>{</code> and end with <code>}</code>. It need not parse
+the JSON; telling what the definition describes takes PROJ or an equivalent.
+The bytes are not canonical: two definitions of one CRS may differ.</p>
+<p>This paragraph is informative. PROJ writes the MODIS sinusoidal grid in about
+1 KB of PROJJSON, which GeoParquet, GeoArrow and STAC <code>proj:projjson</code> take as
+it is.</p>
 <h2 class="part" id="header-blob">Header blob</h2>
 <p>The header blob is a binary record stored outside the rumi file. It contains the
 raster fields and frame byte counts needed to locate a frame without parsing the
@@ -1385,11 +1444,13 @@ frame does not require parsing the trailer.</p>
 </code></pre>
 <h2 class="part" id="resource-limits">Resource limits</h2>
 <p>A reader MUST check derived sizes before allocating memory or decoding a frame.
-This includes the band text lengths and the coordinate count <code>C</code> in the trailer.
+This includes the band text lengths, the CRS definition length and the
+coordinate count <code>C</code> in the trailer.
 An operation that exceeds the reader's resource limits MUST fail before the
 allocation or decode. This does not make the rumi file invalid.</p>
 <h2 class="part" id="changelog">Changelog</h2>
 <ul class="list">
+<li>1.1.0. A CRS with no EPSG code is stored as PROJJSON in a version 2 trailer.</li>
 <li>1.0.0. First stable version.</li>
 <li>0.1.0. Initial draft.</li>
 </ul>
