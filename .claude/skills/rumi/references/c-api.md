@@ -230,7 +230,9 @@ and binding do not share the same C interface. The unstable API and SONAME remai
   `epsg`, or `NULL` and 0, `pixel_is_point`, `band_texts` with `band_text_count` (one
   NUL-terminated UTF-8 text per band, non-empty and unique), and time as `time_type`
   (1 interval, 2 instant) with `time_count` or `2 * time_count` POSIX seconds.
-  `rumi_write` requires both; `rumi_write_base_offset` does not need them.
+  A CRS with no EPSG code sets `epsg` to `RUMI_CRS_USER_DEFINED` and `crs_projjson` to
+  its PROJJSON; the core takes the model from it. `rumi_write` requires all three;
+  `rumi_write_base_offset` does not need them.
 - Pass `frame_count` payload pointers and sizes in frame-index order. `rumi_frame_locate`
   gives each frame's position and decoded `dims`; `perm` maps a cut ordered as
   (held band, held time, h, w) to those dims.

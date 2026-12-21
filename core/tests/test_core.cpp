@@ -2862,7 +2862,6 @@ void test_user_defined_crs()
     auto user = desc_of(32, 32, 16, 1, modis, rumi::CRS_USER_DEFINED);
     label(user);
     user.trailer.crs = SINUSOIDAL;
-    user.crs_model   = rumi::MODEL_PROJECTED;
     auto epsg = desc_of(32, 32, 16, 1, modis, 32718);
     label(epsg);
 
@@ -2902,10 +2901,9 @@ void test_user_defined_crs()
     OK(!rumi::build_user_geokeys(3, false).has_value());
     OK(!rumi::build_geokeys(rumi::CRS_USER_DEFINED, false).has_value());
 
-    CASE("a reader checks the GeoKeys model against the definition")
+    CASE("the GeoKeys take the model of the definition, and a reader checks it")
     auto sphere = user;
     sphere.trailer.crs = SPHERE;
-    sphere.crs_model   = rumi::MODEL_GEOGRAPHIC;
     const std::string sphere_path = base + "_sphere.rumi";
     OK(rumi::write_file(sphere_path.c_str(), sphere, ptrs.data(), sizes.data(),
                         n).has_value());
@@ -2922,7 +2920,7 @@ void test_user_defined_crs()
     OK(says(index_error(mixed), "GTModelType 1 is projected, but the CRS "
                                 "definition is geographic"));
 
-    CASE("the writer pairs EPSG 32767 with a definition and a model")
+    CASE("the writer pairs EPSG 32767 with a definition")
     auto refusal = [&](rumi::WriteDesc d) {
         const std::string path = base + "_refused.rumi";
         auto out = rumi::write_file(path.c_str(), d, ptrs.data(), sizes.data(), n);
@@ -2935,15 +2933,11 @@ void test_user_defined_crs()
     auto coded = epsg;
     coded.trailer.crs = SINUSOIDAL;
     OK(says(refusal(coded), "needs EPSG 32767"));
-    auto no_model = user;
-    no_model.crs_model = 0;
-    OK(says(refusal(no_model), "crs_model is 0"));
-    auto odd_model = user;
-    odd_model.crs_model = 3;
-    OK(says(refusal(odd_model), "crs_model is 3"));
-    auto stray_model = epsg;
-    stray_model.crs_model = rumi::MODEL_PROJECTED;
-    OK(says(refusal(stray_model), "only a CRS the trailer defines"));
+    auto compound = user;
+    compound.trailer.crs = R"({"type":"CompoundCRS","name":"x","components":[]})";
+    OK(says(refusal(compound), "is of type CompoundCRS"));
+    // The first frame offset does not depend on the definition.
+    OK(rumi::base_offset(no_text) == rumi::base_offset(epsg));
     auto bare = desc_of(32, 32, 16, 1, nullptr, 0);
     label(bare);
     bare.trailer.crs = SINUSOIDAL;
@@ -2981,7 +2975,6 @@ void test_user_defined_crs()
     desc.time              = day;
     desc.time_coords       = 1;
     desc.crs_projjson      = SINUSOIDAL;
-    desc.crs_model         = 1;
     auto write = [&]() {
         unsigned char* blob = nullptr;
         std::size_t blob_size = 0;

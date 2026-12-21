@@ -201,7 +201,7 @@ typedef struct {
     uint32_t epsg; int pixel_is_point; uint8_t frame_unit;
     const char* const* band_texts; uint64_t band_text_count;
     uint8_t time_type; const int64_t* time; uint64_t time_coords;
-    const char* crs_projjson; uint16_t crs_model;
+    const char* crs_projjson;
 } rumi_write_desc;
 """
 

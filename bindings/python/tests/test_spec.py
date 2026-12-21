@@ -606,6 +606,21 @@ def test_a_crs_that_no_code_names_needs_pyproj(tmp_path, monkeypatch):
     assert not (tmp_path / "a.rumi").exists()
 
 
+def test_projjson_text_needs_no_pyproj(tmp_path, monkeypatch):
+    """Without pyproj the text goes in as given, and the core checks it."""
+    monkeypatch.setitem(sys.modules, "pyproj", None)
+    tf = make_frame()
+    path = tmp_path / "a.rumi"
+    write_frames(path, tf["compressed"], tf, **labels(tf), transform=NORTH_UP,
+                 crs=SPHERE.decode())
+    assert rumi.info(source=path).crs == SPHERE.decode()
+    assert geokeys(path)[1] == {MODEL: 2, RASTER: 1, GEOGRAPHIC: USER_DEFINED}
+    with pytest.raises(ValueError, match="of type CompoundCRS"):
+        write_frames(tmp_path / "b.rumi", tf["compressed"], tf, **labels(tf),
+                     transform=NORTH_UP, crs='{"type":"CompoundCRS"}')
+    assert not (tmp_path / "b.rumi").exists()
+
+
 # A CRS with no EPSG code: key 32767 and PROJJSON in a version 2 trailer.
 
 # What pyproj writes for the MODIS grid and its sphere, without $schema.

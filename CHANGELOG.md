@@ -10,7 +10,7 @@ Notable user-visible changes are recorded here.
 
 ### Changed
 
-- The C structs gain `crs_projjson` and `crs_model`; C callers recompile.
+- The C structs gain `crs_projjson`; C callers recompile.
 - Python stores an EPSG code only when it equals the CRS given.
 - Rumi now builds with GeoZL 0.37.0.
 

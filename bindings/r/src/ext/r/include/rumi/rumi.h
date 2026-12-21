@@ -616,7 +616,7 @@ RUMI_API void rumi_geozl_graph_close(rumi_geozl_graph* graph);
 // in the order (x_res, row_rotation, x_origin, column_rotation, y_res,
 // y_origin). transform and epsg must be given together; use NULL and 0 for no
 // CRS. A CRS with no EPSG code sets epsg to RUMI_CRS_USER_DEFINED and gives
-// crs_projjson and crs_model.
+// crs_projjson.
 typedef struct {
     uint32_t      image_width;
     uint32_t      image_length;
@@ -640,12 +640,11 @@ typedef struct {
     uint8_t        time_type;
     const int64_t* time;
     uint64_t       time_coords;
-    // A CRS with no EPSG code as NUL-terminated UTF-8 PROJJSON, and its model:
-    // 1 projected or 2 geographic. NULL and 0 otherwise. The writer checks the
-    // UTF-8, the size and the outer braces, not the JSON: without PROJ it
-    // cannot tell PROJJSON apart, so the caller passes what PROJ wrote.
+    // A CRS with no EPSG code as NUL-terminated UTF-8 PROJJSON, NULL
+    // otherwise. The writer checks the JSON and takes the model from its
+    // type: a 2-D geographic or projected CRS, or a BoundCRS of one. It does
+    // not check the definition against PROJ, so pass what PROJ wrote.
     const char*    crs_projjson;
-    uint16_t       crs_model;
 } rumi_write_desc;
 
 // Write compressed frames in frame-index order and return the external header.

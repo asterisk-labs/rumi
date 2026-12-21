@@ -203,8 +203,10 @@ rumi.write("scene.rumi", frames, bands=bands, time=time,
   with an EPSG code is stored as the code, and one without is stored as PROJJSON at the
   end of the trailer, which leaves the header and every frame where they were. Without
   pyproj that raises `crs 'ESRI:54009' is not an EPSG code; rumi stores it as PROJJSON,
-  which needs pyproj`. Only a 2-D geographic or projected CRS is stored; compound,
-  vertical, geocentric and engineering CRSs are refused.
+  which needs pyproj`, but PROJJSON text is stored as given. The core checks the
+  PROJJSON and takes the model from its `type`: only a 2-D geographic or projected CRS
+  is stored, and compound, vertical, geocentric and engineering CRSs raise `the CRS
+  definition is of type CompoundCRS; rumi stores a 2-D geographic or projected CRS`.
 - `transform` and `crs` travel together. Without them the file records undefined
   georeferencing, and `Metadata.transform` and `Metadata.crs` are `None`.
 - `pixel_is_point=True` records PixelIsPoint; the default is PixelIsArea.

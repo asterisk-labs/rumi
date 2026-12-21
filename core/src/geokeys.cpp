@@ -112,8 +112,8 @@ std::expected<GeoKeys, std::string>
 build_user_geokeys(std::uint16_t model, bool pixel_is_point) noexcept
 try {
     if (model != MODEL_PROJECTED && model != MODEL_GEOGRAPHIC) {
-        return errf("crs_model is %u; a CRS the trailer defines is projected "
-                    "(1) or geographic (2)", unsigned(model));
+        return errf("the GeoTIFF model is %u; a CRS the trailer defines is "
+                    "projected (1) or geographic (2)", unsigned(model));
     }
     const std::uint16_t crs_key =
         model == MODEL_GEOGRAPHIC ? GEOGRAPHIC_TYPE : PROJECTED_TYPE;

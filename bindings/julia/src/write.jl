@@ -15,7 +15,6 @@ struct _WriteDesc
     time::Ptr{Int64}
     time_coords::UInt64
     crs_projjson::Ptr{UInt8}
-    crs_model::UInt16
 end
 
 function _payloads(frames::FrameTable)
@@ -103,7 +102,7 @@ function write(path::AbstractString, frames::FrameTable{T}; bands, time,
                 isempty(coefficients) ? C_NULL : pointer(coefficients), epsg,
                 pixel_is_point, frames.frame_unit,
                 pointer(text_ptrs), length(texts), kind, pointer(seconds), length(seconds),
-                C_NULL, 0,
+                C_NULL,
             )
             _check(ccall(
                 _sym(:rumi_write), Cint,

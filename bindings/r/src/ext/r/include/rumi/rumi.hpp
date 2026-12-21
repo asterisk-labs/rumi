@@ -1040,8 +1040,7 @@ build_user_geokeys(std::uint16_t model, bool pixel_is_point) noexcept;
 
 // Description of one file to write. transform contains six affine coefficients;
 // undefined georeferencing uses a null transform and EPSG 0. A CRS with no EPSG
-// code uses CRS_USER_DEFINED, its PROJJSON in trailer.crs and its model in
-// crs_model.
+// code uses CRS_USER_DEFINED and its PROJJSON in trailer.crs.
 struct WriteDesc {
     std::uint32_t   image_width{};
     std::uint32_t   image_length{};
@@ -1052,7 +1051,6 @@ struct WriteDesc {
     const double*   transform{};
     std::uint32_t   epsg{};
     bool            pixel_is_point{};
-    std::uint16_t   crs_model{};
     std::uint8_t    frame_unit{};
     // Band texts, time axis and CRS definition written after the frames.
     Trailer         trailer{};

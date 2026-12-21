@@ -123,7 +123,8 @@ band or time selection. Measure compression when more than one layout fits the r
   64-bit types. Compatibility is checked before I/O. A `RumiArray` from
   `framework="dlpack"` exports once.
 - **`transform` uses rasterio `Affine` order** `(x_res, row_rot, x_origin, col_rot, y_res,
-  y_origin)`, not a GDAL geotransform, and needs an EPSG `crs`. `time` takes one entry per
+  y_origin)`, not a GDAL geotransform, and needs a `crs`: an EPSG code, or a CRS stored
+  as PROJJSON. `time` takes one entry per
   step, in whole UTC seconds; a step without a single instant, such as a DEM or an annual
   composite, takes a `(start, end)` interval.
 - **Band texts** are non-empty, unique and free of NUL. The recommended text gives the

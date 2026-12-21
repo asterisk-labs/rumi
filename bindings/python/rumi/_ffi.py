@@ -324,7 +324,6 @@ typedef struct {
     const int64_t* time;
     uint64_t       time_coords;
     const char*    crs_projjson;
-    uint16_t       crs_model;
 } rumi_write_desc;
 
 rumi_status

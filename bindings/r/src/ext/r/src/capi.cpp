@@ -1599,7 +1599,6 @@ rumi::WriteDesc write_layout(const rumi_write_desc& desc)
     d.transform         = desc.transform;
     d.epsg              = desc.epsg;
     d.pixel_is_point    = desc.pixel_is_point != 0;
-    d.crs_model         = desc.crs_model;
     d.frame_unit        = desc.frame_unit;
     return d;
 }

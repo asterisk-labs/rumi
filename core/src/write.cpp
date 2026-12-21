@@ -65,8 +65,9 @@ bool sample_encoding(rumi_dtype dt, std::uint8_t* sf, std::uint8_t* bits) noexce
     return true;
 }
 
+// user_model is the GeoTIFF model of a CRS the trailer defines.
 std::expected<std::vector<Entry>, std::string>
-geo_entries(const WriteDesc& d)
+geo_entries(const WriteDesc& d, std::uint16_t user_model)
 {
     static const double IDENTITY[6] = {1.0, 0.0, 0.0, 0.0, 1.0, 0.0};
     const double* t = d.transform ? d.transform : IDENTITY;
@@ -79,7 +80,7 @@ geo_entries(const WriteDesc& d)
                         0.0,  0.0,  0.0, 1.0}));
 
     auto keys = d.transform && d.epsg == CRS_USER_DEFINED
-        ? build_user_geokeys(d.crs_model, d.pixel_is_point)
+        ? build_user_geokeys(user_model, d.pixel_is_point)
         : build_geokeys(d.transform ? d.epsg : 0, d.pixel_is_point);
     if (!keys) return std::unexpected(keys.error());
     out.push_back(adopt(TAG_GEO_KEY_DIRECTORY, TIFF_SHORT, keys->directory));
@@ -151,10 +152,6 @@ std::expected<Grid, std::string> grid_of(const WriteDesc& d)
                     d.time_count);
     if ((d.transform == nullptr) != (d.epsg == 0))
         return errf("transform and a CRS must be given together");
-    if (d.epsg != CRS_USER_DEFINED && d.crs_model != 0)
-        return errf("crs_model is %u, but only a CRS the trailer defines "
-                    "(EPSG %u) takes one", unsigned(d.crs_model),
-                    unsigned(CRS_USER_DEFINED));
     static constexpr const char* COEFFICIENT[6] = {
         "x_res", "row_rot", "x_origin", "col_rot", "y_res", "y_origin"};
     for (int i = 0; d.transform && i < 6; ++i) {
@@ -187,12 +184,12 @@ struct Layout {
 };
 
 std::expected<Layout, std::string>
-plan(const WriteDesc& d, const Grid& g)
+plan(const WriteDesc& d, const Grid& g, std::uint16_t user_model)
 {
     Layout l;
     l.entries = base_entries(d, g.frames, g.sample_format, g.bits);
 
-    auto geo = geo_entries(d);
+    auto geo = geo_entries(d, user_model);
     if (!geo) return std::unexpected(geo.error());
     l.entries.insert(l.entries.end(),
                      std::make_move_iterator(geo->begin()),
@@ -221,7 +218,9 @@ try {
     auto g = grid_of(d);
     if (!g) return std::unexpected(g.error());
 
-    auto l = plan(d, *g);
+    // The model sets two GeoKey values, not the layout, so the offset does not
+    // need the CRS definition.
+    auto l = plan(d, *g, MODEL_PROJECTED);
     if (!l) return std::unexpected(l.error());
     return l->base;
 }
@@ -270,7 +269,21 @@ try {
                      static_cast<unsigned long long>(g->frames));
     }
 
-    auto l = plan(d, *g);
+    // EPSG 32767 names the CRS the trailer defines, and only it. The GeoKeys
+    // take the model from the definition.
+    if ((d.epsg == CRS_USER_DEFINED) != !d.trailer.crs.empty()) {
+        return fail(RUMI_ERR_INVALID, d.trailer.crs.empty()
+            ? "EPSG 32767 names a CRS defined in PROJJSON, but none was given"
+            : "a PROJJSON CRS needs EPSG 32767, the user-defined value");
+    }
+    std::uint16_t model = MODEL_UNDEFINED;
+    if (!d.trailer.crs.empty()) {
+        auto m = crs_definition_model(d.trailer.crs);
+        if (!m) return fail(RUMI_ERR_INVALID, std::move(m.error()));
+        model = *m;
+    }
+
+    auto l = plan(d, *g, model);
     if (!l) return fail(RUMI_ERR_INVALID, std::move(l.error()));
 
     // Derive TileOffsets by prefix sum in frame-index order.
@@ -317,13 +330,6 @@ try {
     put<std::uint64_t>(head, 0);  // one IFD, no next
     head.insert(head.end(), ext.begin(), ext.end());
     head.resize(static_cast<std::size_t>(l->base), std::byte{0});
-
-    // EPSG 32767 names the CRS the trailer defines, and only it.
-    if ((d.epsg == CRS_USER_DEFINED) != !d.trailer.crs.empty()) {
-        return fail(RUMI_ERR_INVALID, d.trailer.crs.empty()
-            ? "EPSG 32767 names a CRS defined in PROJJSON, but none was given"
-            : "a PROJJSON CRS needs EPSG 32767, the user-defined value");
-    }
 
     // Validate and encode the trailer before creating the output file.
     auto encoded = encode_trailer(d.trailer, spp, d.time_count);
