@@ -686,6 +686,14 @@ def test_a_definition_without_a_name_is_shown(tmp_path):
     assert "unnamed (PROJJSON)" in repr(metadata)
 
 
+def test_a_definition_python_cannot_load_is_shown(tmp_path):
+    crs = (b'{"type":"ProjectedCRS","name":"big","x":' + b"1" * 4301
+           + b',"coordinate_system":{"axis":[{},{}]}}')
+    metadata = rumi.info(source=defined_file(tmp_path / "a.rumi", crs=crs))
+    assert metadata.crs == crs.decode()
+    assert "unnamed (PROJJSON)" in repr(metadata)
+
+
 @pytest.mark.parametrize("kwargs, because", [
     ({"crs": None}, "trailer has no CRS definition"),
     ({"epsg": UTM18S}, "do not name the user-defined CRS"),

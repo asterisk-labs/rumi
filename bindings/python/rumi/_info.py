@@ -75,9 +75,13 @@ def _shown(value) -> str:
     if isinstance(value, list):
         return _shown_axis(value)
     if isinstance(value, str) and value.startswith("{"):
-        # The reader has checked the definition is a JSON object.
-        name = json.loads(value).get("name")
-        return f"{name or 'unnamed'} (PROJJSON)"
+        # The reader has checked the JSON, but Python refuses an integer of
+        # over 4300 digits.
+        try:
+            name = json.loads(value).get("name")
+        except ValueError:
+            name = None
+        return f"{name if isinstance(name, str) and name else 'unnamed'} (PROJJSON)"
     return str(value)
 
 
