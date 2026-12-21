@@ -207,79 +207,13 @@ jobs:
     needs: validate
     runs-on: windows-2025
     timeout-minutes: 60
-    defaults:
-      run:
-        shell: bash -el {0}
     steps:
       - run: git config --global core.autocrlf false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           submodules: true
           persist-credentials: false
-      - name: Init native dependencies
-        run: |
-          git -C extern/geozl submodule update --init extern/openzl
-          git -C extern/geozl/extern/openzl submodule update --init deps/zstd deps/lz4
-      # OpenZL builds with the static C runtime, so OpenSSL must too.
-      - name: Build static OpenSSL
-        run: |
-          set -euo pipefail
-          vcpkg="$(cygpath -u "$VCPKG_INSTALLATION_ROOT")/vcpkg.exe"
-          "$vcpkg" install openssl:x64-windows-static
-          "$vcpkg" list openssl
-      - uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1.13.0
-        with:
-          arch: amd64
-      - uses: mamba-org/setup-micromamba@f457c30a868e4760d3a6fcea5f25dc655b8edf39 # v3.2.1
-        with:
-          environment-name: build
-          create-args: >-
-            python=3.12
-            cmake
-            ninja
-            make
-      - name: Build pinned static libcurl
-        run: CC=cl bash tools/build_static_curl.sh "$(cygpath -m "$RUNNER_TEMP")/curl"
-      - name: Build and stage library
-        run: |
-          set -euo pipefail
-          llvm_bin="$(cygpath -u "$VCINSTALLDIR")/Tools/Llvm/x64/bin"
-          if [ ! -x "$llvm_bin/clang-cl.exe" ]; then
-            echo "::error::Visual Studio has no clang-cl in $llvm_bin"
-            exit 1
-          fi
-          export PATH="$llvm_bin:$PATH"
-          command -v clang-cl
-          clang-cl --version
-          curl_root="$(cygpath -m "$RUNNER_TEMP")/curl"
-          openssl_root="$(cygpath -m "$VCPKG_INSTALLATION_ROOT")/installed/x64-windows-static"
-          make stage-lib STAGE_DIR=staged \
-            CMAKE_FLAGS="-DCMAKE_C_COMPILER=clang-cl \
-            -DCMAKE_CXX_COMPILER=clang-cl \
-            -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded \
-            -DCURL_ROOT=$curl_root \
-            -DCURL_DIR=$curl_root/lib/cmake/CURL \
-            -DCURL_USE_STATIC_LIBS=TRUE \
-            -DOPENSSL_ROOT_DIR=$openssl_root \
-            -DOPENSSL_USE_STATIC_LIBS=TRUE \
-            -DOPENSSL_MSVC_STATIC_RT=TRUE"
-          dependents=$(dumpbin -nologo -dependents staged/rumi.dll)
-          echo "$dependents"
-          if grep -Eiq 'lib(curl|ssl|crypto)|msvcp|vcruntime|ucrtbase|api-ms-win-crt' \
-              <<<"$dependents"; then
-            echo '::error::Windows librumi needs a DLL that Windows does not ship'
-            exit 1
-          fi
-          exports=$(dumpbin -nologo -exports staged/rumi.dll \
-            | awk 'NF == 4 && $1 ~ /^[0-9]+$/ && length($3) == 8 { print $4 }')
-          if [ -z "$exports" ]; then
-            echo '::error::Windows librumi exports no symbols'
-            exit 1
-          fi
-          if grep -Ev '^rumi_' <<<"$exports"; then
-            echo '::error::Windows librumi exports a private dependency symbol'
-            exit 1
-          fi
+      - uses: ./.github/actions/librumi-windows
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: librumi-windows-x86_64

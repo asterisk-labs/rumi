@@ -208,6 +208,45 @@ jobs:
           fi
           sh tools/r_check_status.sh rumi.Rcheck/00check.log
 
+  python-windows:
+    name: Python 3.12 (Windows)
+    runs-on: windows-2025
+    timeout-minutes: 60
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: true
+          persist-credentials: false
+      - uses: ./.github/actions/librumi-windows
+      # The tests write frames with the GeoZL binding of the submodule, as
+      # make py-test does.
+      - name: Build the GeoZL binding
+        shell: bash -el {0}
+        run: |
+          set -euo pipefail
+          llvm_bin="$(cygpath -u "$VCINSTALLDIR")/Tools/Llvm/x64/bin"
+          export PATH="$llvm_bin:$PATH"
+          cmake -S extern/geozl/core -B extern/geozl/core/build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_C_COMPILER=clang-cl -DCMAKE_CXX_COMPILER=clang-cl
+          cmake --build extern/geozl/core/build
+          mkdir -p extern/geozl/bindings/python/geozl/_lib
+          cp extern/geozl/core/build/geozl.dll extern/geozl/core/build/geozl_kernels.dll \
+            extern/geozl/bindings/python/geozl/_lib/
+      - name: Install rumi and the test dependencies
+        shell: bash -el {0}
+        run: |
+          set -euo pipefail
+          python -m pip install --upgrade pip
+          python -m pip install numpy cffi pytest pyproj
+          python -m pip install -e extern/geozl/bindings/python
+          python -m pip install -e bindings/python
+          python tools/check_editable.py
+      - name: Run the Python suite
+        shell: bash -el {0}
+        run: python -m pytest -q bindings/python
+
   core:
     name: Core (${{ matrix.name }})
     runs-on: ubuntu-24.04

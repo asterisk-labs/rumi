@@ -1,0 +1,77 @@
+name: Build librumi on Windows
+description: >-
+  Build rumi.dll with clang-cl, the static C runtime and static OpenSSL and
+  libcurl; stage it into staged/ and bindings/python/rumi/_lib; check that it
+  needs no DLL Windows lacks and exports only rumi_ symbols. Check out the
+  repository with its submodules first.
+runs:
+  using: composite
+  steps:
+    - name: Init native dependencies
+      shell: bash -el {0}
+      run: |
+        git -C extern/geozl submodule update --init extern/openzl
+        git -C extern/geozl/extern/openzl submodule update --init deps/zstd deps/lz4
+    # OpenZL builds with the static C runtime, so OpenSSL must too.
+    - name: Build static OpenSSL
+      shell: bash -el {0}
+      run: |
+        set -euo pipefail
+        vcpkg="$(cygpath -u "$VCPKG_INSTALLATION_ROOT")/vcpkg.exe"
+        "$vcpkg" install openssl:x64-windows-static
+        "$vcpkg" list openssl
+    - uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1.13.0
+      with:
+        arch: amd64
+    - uses: mamba-org/setup-micromamba@f457c30a868e4760d3a6fcea5f25dc655b8edf39 # v3.2.1
+      with:
+        environment-name: build
+        create-args: >-
+          python=3.12
+          cmake
+          ninja
+          make
+    - name: Build pinned static libcurl
+      shell: bash -el {0}
+      run: CC=cl bash tools/build_static_curl.sh "$(cygpath -m "$RUNNER_TEMP")/curl"
+    - name: Build and stage library
+      shell: bash -el {0}
+      run: |
+        set -euo pipefail
+        llvm_bin="$(cygpath -u "$VCINSTALLDIR")/Tools/Llvm/x64/bin"
+        if [ ! -x "$llvm_bin/clang-cl.exe" ]; then
+          echo "::error::Visual Studio has no clang-cl in $llvm_bin"
+          exit 1
+        fi
+        export PATH="$llvm_bin:$PATH"
+        command -v clang-cl
+        clang-cl --version
+        curl_root="$(cygpath -m "$RUNNER_TEMP")/curl"
+        openssl_root="$(cygpath -m "$VCPKG_INSTALLATION_ROOT")/installed/x64-windows-static"
+        make stage-lib STAGE_DIR=staged \
+          CMAKE_FLAGS="-DCMAKE_C_COMPILER=clang-cl \
+          -DCMAKE_CXX_COMPILER=clang-cl \
+          -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded \
+          -DCURL_ROOT=$curl_root \
+          -DCURL_DIR=$curl_root/lib/cmake/CURL \
+          -DCURL_USE_STATIC_LIBS=TRUE \
+          -DOPENSSL_ROOT_DIR=$openssl_root \
+          -DOPENSSL_USE_STATIC_LIBS=TRUE \
+          -DOPENSSL_MSVC_STATIC_RT=TRUE"
+        dependents=$(dumpbin -nologo -dependents staged/rumi.dll)
+        echo "$dependents"
+        if grep -Eiq 'lib(curl|ssl|crypto)|msvcp|vcruntime|ucrtbase|api-ms-win-crt' \
+            <<<"$dependents"; then
+          echo '::error::Windows librumi needs a DLL that Windows does not ship'
+          exit 1
+        fi
+        exports=$(dumpbin -nologo -exports staged/rumi.dll \
+          | awk 'NF == 4 && $1 ~ /^[0-9]+$/ && length($3) == 8 { print $4 }')
+        if [ -z "$exports" ]; then
+          echo '::error::Windows librumi exports no symbols'
+          exit 1
+        fi
+        if grep -Ev '^rumi_' <<<"$exports"; then
+          echo '::error::Windows librumi exports a private dependency symbol'
+          exit 1
+        fi
