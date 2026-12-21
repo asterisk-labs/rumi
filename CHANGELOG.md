@@ -7,6 +7,7 @@ Notable user-visible changes are recorded here.
 ### Added
 
 - A CRS with no EPSG code is stored as PROJJSON in the trailer (spec 1.1.0).
+- R writes any CRS through the optional sf package.
 
 ### Changed
 

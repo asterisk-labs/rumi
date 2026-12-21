@@ -58,6 +58,7 @@ jobs:
             pkg-config
             r-base=4.5
             r-roxygen2
+            r-sf
             r-testthat
             julia=${{ matrix.julia }}
             libcurl=8.22.0

@@ -19,6 +19,7 @@ SystemRequirements: CMake (>= 3.21), C11 and C++23 compilers, libcurl (>= 7.83.0
 Depends:
     R (>= 4.3)
 Suggests:
+    sf,
     testthat (>= 3.0.0)
 Config/testthat/edition: 3
 Roxygen: list(markdown = TRUE)

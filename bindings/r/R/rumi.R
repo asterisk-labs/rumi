@@ -445,17 +445,47 @@ rumi_get_checksum_verification <- function() {
 
 # EPSG codes span 1 to 2^32 - 1, past R's integer range, so they travel as
 # doubles.
-.epsg <- function(crs) {
-  if (inherits(crs, "crs"))
-    crs <- crs$epsg
+.epsg <- function(code) {
+  if (is.numeric(code) && length(code) == 1L && !is.na(code) &&
+      code == floor(code) && code >= 1 && code <= 4294967295)
+    return(as.double(code))
+  stop("`crs` must be an EPSG code, such as 32631 or \"EPSG:32631\"", call. = FALSE)
+}
+
+.has_sf <- function() requireNamespace("sf", quietly = TRUE)
+
+# The EPSG code, and the PROJJSON of a CRS with no EPSG code.
+.crs <- function(crs) {
   if (is.character(crs) && length(crs) == 1L && !is.na(crs)) {
     text <- sub("^EPSG:", "", trimws(crs), ignore.case = TRUE)
-    crs <- if (grepl("^[0-9]+$", text)) as.numeric(text)
+    if (grepl("^[0-9]+$", text))
+      return(list(epsg = .epsg(as.numeric(text))))
+    # PROJJSON text goes in as given; the core checks it.
+    if (startsWith(crs, "{"))
+      return(list(epsg = 32767, projjson = enc2utf8(crs)))
+  } else if (is.numeric(crs) || is.logical(crs)) {
+    return(list(epsg = .epsg(crs)))
   }
-  if (is.numeric(crs) && length(crs) == 1L && !is.na(crs) &&
-      crs == floor(crs) && crs >= 1 && crs <= 4294967295)
-    return(as.double(crs))
-  stop("`crs` must be an EPSG code, such as 32631 or \"EPSG:32631\"", call. = FALSE)
+  if (!.has_sf())
+    stop("`crs` is not an EPSG code; rumi stores it as PROJJSON, which needs ",
+         "the sf package", call. = FALSE)
+  parsed <- tryCatch(sf::st_crs(crs), error = function(e) NULL)
+  if (is.null(parsed) || is.na(parsed))
+    stop("`crs` is not an EPSG code or a CRS sf reads", call. = FALSE)
+  # sf gives a code only when the CRS carries one; use it when it names the
+  # same CRS.
+  code <- parsed$epsg
+  if (is.numeric(code) && length(code) == 1L && !is.na(code)) {
+    same <- tryCatch(parsed == sf::st_crs(code), error = function(e) FALSE,
+                     warning = function(w) FALSE)
+    if (isTRUE(same))
+      return(list(epsg = .epsg(code)))
+  }
+  json <- parsed$ProjJson
+  if (!is.character(json) || length(json) != 1L || is.na(json))
+    stop("sf could not write `crs` as PROJJSON", call. = FALSE)
+  # The core refuses what is not a 2-D geographic or projected CRS.
+  list(epsg = 32767, projjson = enc2utf8(json))
 }
 
 .transform <- function(value) {
@@ -483,7 +513,10 @@ rumi_get_checksum_verification <- function() {
 #' @param transform Six affine coefficients in rasterio order,
 #'   `(x_res, row_rot, x_origin, col_rot, y_res, y_origin)`, given with `crs`.
 #' @param crs An EPSG code from 1 to 4294967295, such as `32631` or
-#'   `"EPSG:32631"`, or an sf `crs` object with an EPSG code.
+#'   `"EPSG:32631"`, or PROJJSON text, stored as given. Any other CRS, such
+#'   as `"ESRI:54009"`, a PROJ string or an sf `crs` object, needs the sf
+#'   package and is stored as its EPSG code when it is that CRS, else as
+#'   PROJJSON. Only a 2-D geographic or projected CRS is stored.
 #' @param pixel_is_point Whether coordinates refer to pixel centres rather
 #'   than corners.
 #' @return The external header as a raw vector. Keep it with the path.
@@ -505,12 +538,13 @@ rumi_write <- function(path, frames, bands, time, transform = NULL, crs = NULL,
       is.na(pixel_is_point))
     stop("`pixel_is_point` must be TRUE or FALSE", call. = FALSE)
   axis <- .time_axis(time)
+  crs <- if (!is.null(crs)) .crs(crs)
   shape <- c(frames$image_width, frames$image_length, frames$time_count,
              frames$tile_size, frames$bands, frames$frame_unit)
   .rumi_call(rumi_r_write, enc2utf8(path.expand(path)), frames$compressed,
              as.double(shape), frames$dtype,
              if (!is.null(transform)) .transform(transform),
-             if (!is.null(crs)) .epsg(crs), pixel_is_point, enc2utf8(bands),
+             crs$epsg, crs$projjson, pixel_is_point, enc2utf8(bands),
              axis$kind, as.double(axis$seconds))
 }
 

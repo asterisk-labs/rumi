@@ -127,13 +127,67 @@ test_that("crs takes EPSG codes past R's integer range and sf objects", {
   # The core judges codes above R's integer range, so they reach it intact.
   expect_error(write(4294967295), "EPSG:4294967295 is not a projected")
   expect_error(write("EPSG:2147483648"), "EPSG:2147483648 is not a projected")
-  for (crs in list(0, "EPSG:0", 4294967296, -1, 1.5, "UTM", TRUE))
+  for (crs in list(0, "EPSG:0", 4294967296, -1, 1.5, TRUE, NA, c(1, 2)))
     expect_error(write(crs), "must be an EPSG code")
   expect_equal(rumi_info(path, write("32631"))$crs, 32631)
 
   skip_if_not_installed("sf")
   expect_equal(rumi_info(path, write(sf::st_crs(32618)))$crs, 32618)
-  expect_error(write(sf::st_crs(NA)), "must be an EPSG code")
+  expect_error(write(sf::st_crs(NA)), "not an EPSG code or a CRS sf reads")
+})
+
+sphere <- paste0(
+  '{"type":"GeographicCRS","name":"MODIS Sphere","datum":{"type":',
+  '"GeodeticReferenceFrame","name":"unknown","ellipsoid":{"name":"unknown",',
+  '"radius":6371007.181}},"coordinate_system":{"subtype":"ellipsoidal","axis":',
+  '[{"name":"Longitude","abbreviation":"lon","direction":"east","unit":"degree"},',
+  '{"name":"Latitude","abbreviation":"lat","direction":"north","unit":"degree"}]}}')
+modis <- c(463.3127, 0, -20015109.354, 0, -463.3127, 10007554.677)
+
+write_crs <- function(crs) {
+  frames <- rumi_frames(image, "b (row h) (col w) -> row col b (h w)",
+                        tile_size = 2, dtype = "uint16")
+  frames$compressed <- rep(list(as.raw(1:4)), length(frames$data))
+  path <- tempfile(fileext = ".rumi")
+  on.exit(unlink(path))
+  header <- rumi_write(path, frames, bands = c("B04", "B08"), time = "2025-08-08",
+                       transform = modis, crs = crs)
+  rumi_info(path, header)
+}
+
+test_that("PROJJSON text is stored as given, without sf", {
+  local_mocked_bindings(.has_sf = function() FALSE, .package = "rumi")
+  stored <- write_crs(sphere)
+  expect_identical(stored$crs, sphere)
+  expect_equal(stored$transform, modis)
+  expect_error(write_crs('{"type":"CompoundCRS"}'), "of type CompoundCRS")
+  expect_error(write_crs("{oops}"), "not valid JSON")
+})
+
+test_that("any other CRS needs sf", {
+  local_mocked_bindings(.has_sf = function() FALSE, .package = "rumi")
+  expect_error(write_crs("ESRI:54009"), "needs the sf package")
+  expect_error(write_crs(structure(list(), class = "crs")), "needs the sf package")
+})
+
+test_that("sf turns a CRS with no EPSG code into PROJJSON", {
+  skip_if_not_installed("sf")
+  modis_crs <- write_crs("+proj=sinu +R=6371007.181 +units=m +no_defs")$crs
+  expect_type(modis_crs, "character")
+  expect_match(modis_crs, '"type": "ProjectedCRS"', fixed = TRUE)
+  expect_match(modis_crs, '"radius": 6371007.181', fixed = TRUE)
+  expect_match(write_crs("ESRI:54009")$crs, "Mollweide", fixed = TRUE)
+  expect_match(write_crs(sf::st_crs("OGC:CRS84"))$crs, '"type": "GeographicCRS"',
+               fixed = TRUE)
+  # A CRS that is an EPSG CRS is stored as its code; a near match is not.
+  expect_equal(write_crs(sf::st_crs(32631)$wkt)$crs, 32631)
+  near <- paste("+proj=tmerc +lat_0=0 +lon_0=-3 +k=0.9996 +x_0=500000",
+                "+y_0=0 +ellps=GRS80 +units=m +no_defs")
+  expect_type(write_crs(near)$crs, "character")
+  expect_error(write_crs("EPSG:4326+5773"), "of type CompoundCRS")
+  expect_error(write_crs("+proj=geocent +ellps=WGS84"), "of type GeodeticCRS")
+  expect_error(write_crs("+proj=longlat +ellps=WGS84 +vunits=m"), "has 3 axes")
+  expect_error(write_crs("UTM"), "not an EPSG code or a CRS sf reads")
 })
 
 test_that("a Cube takes instants or intervals, one per step", {

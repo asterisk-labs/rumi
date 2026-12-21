@@ -850,8 +850,8 @@ static rumi_dtype dtype_named(const char *name) {
 }
 
 SEXP rumi_r_write(SEXP path_s, SEXP payloads_s, SEXP shape_s, SEXP dtype_s,
-                  SEXP transform_s, SEXP epsg_s, SEXP point_s, SEXP texts_s,
-                  SEXP time_type_s, SEXP time_s) {
+                  SEXP transform_s, SEXP epsg_s, SEXP projjson_s, SEXP point_s,
+                  SEXP texts_s, SEXP time_type_s, SEXP time_s) {
   size_t count = (size_t)XLENGTH(payloads_s);
   const unsigned char **frames =
       (const unsigned char **)R_alloc(count, sizeof(*frames));
@@ -877,6 +877,8 @@ SEXP rumi_r_write(SEXP path_s, SEXP payloads_s, SEXP shape_s, SEXP dtype_s,
   desc.dtype = dtype_named(Rf_translateCharUTF8(STRING_ELT(dtype_s, 0)));
   desc.transform = Rf_isNull(transform_s) ? NULL : REAL(transform_s);
   desc.epsg = Rf_isNull(epsg_s) ? 0 : (uint32_t)REAL(epsg_s)[0];
+  desc.crs_projjson = Rf_isNull(projjson_s)
+      ? NULL : Rf_translateCharUTF8(STRING_ELT(projjson_s, 0));
   desc.pixel_is_point = LOGICAL(point_s)[0];
 
   size_t ntexts = (size_t)XLENGTH(texts_s);
@@ -942,7 +944,7 @@ static const R_CallMethodDef calls[] = {
     {"rumi_r_read_many", (DL_FUNC)&rumi_r_read_many, 5},
     {"rumi_r_frames", (DL_FUNC)&rumi_r_frames, 4},
     {"rumi_r_frame_start", (DL_FUNC)&rumi_r_frame_start, 3},
-    {"rumi_r_write", (DL_FUNC)&rumi_r_write, 10},
+    {"rumi_r_write", (DL_FUNC)&rumi_r_write, 11},
     {"rumi_r_set_num_threads", (DL_FUNC)&rumi_r_set_num_threads, 1},
     {"rumi_r_get_num_threads", (DL_FUNC)&rumi_r_get_num_threads, 0},
     {"rumi_r_set_checksum_verification",

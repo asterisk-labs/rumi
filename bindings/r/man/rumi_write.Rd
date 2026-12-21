@@ -31,7 +31,10 @@ pass a two-column matrix or a list of start and end pairs.}
 \verb{(x_res, row_rot, x_origin, col_rot, y_res, y_origin)}, given with \code{crs}.}
 
 \item{crs}{An EPSG code from 1 to 4294967295, such as \code{32631} or
-\code{"EPSG:32631"}, or an sf \code{crs} object with an EPSG code.}
+\code{"EPSG:32631"}, or PROJJSON text, stored as given. Any other CRS, such
+as \code{"ESRI:54009"}, a PROJ string or an sf \code{crs} object, needs the sf
+package and is stored as its EPSG code when it is that CRS, else as
+PROJJSON. Only a 2-D geographic or projected CRS is stored.}
 
 \item{pixel_is_point}{Whether coordinates refer to pixel centres rather
 than corners.}
