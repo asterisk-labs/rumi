@@ -282,6 +282,9 @@ export async function externalHeaderFromFile(source, {
   if (!userDefined && trailer.crs !== null) {
     throw new Error("Rumi trailer defines a CRS the GeoKeys do not name");
   }
+  if (userDefined && trailer.crsModel !== model) {
+    throw new Error(`Rumi GeoKey model ${model} disagrees with the CRS definition`);
+  }
   return {
     header: makeExternalHeader(fields, counts),
     metadata: Object.freeze({

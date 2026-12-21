@@ -4,11 +4,14 @@
 #include <bit>
 #include <cstring>
 #include <limits>
+#include <initializer_list>
 #include <memory>
 #include <numeric>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace rumi {
 namespace {
@@ -217,10 +220,287 @@ check_bands(const std::vector<std::string>& texts, std::uint16_t bands)
     return {};
 }
 
-// A CRS definition is PROJJSON. Checking for a JSON object with nothing around
-// it catches WKT, PROJ strings and authority codes without parsing JSON.
-std::expected<void, std::string>
-check_crs(std::string_view text)
+// PROJ writes PROJJSON nested 4 to 7 levels deep. The cap bounds the open
+// containers a hostile definition makes the scan keep.
+constexpr std::size_t MAX_CRS_DEPTH = 32;
+
+// What the model takes from a PROJJSON definition. A repeated member counts
+// once, the last time, as in PROJ and in JSON.parse.
+struct CrsFacts {
+    std::string                type;
+    std::string                source_type;
+    std::optional<std::size_t> axes;
+    std::optional<std::size_t> source_axes;
+};
+
+// A container the scan is inside: the member an object is reading, or the
+// values an array holds so far.
+struct Open {
+    bool        object{};
+    std::string key{};
+    std::size_t count{};
+};
+
+bool json_space(char c) noexcept
+{
+    return c == ' ' || c == '\t' || c == '\n' || c == '\r';
+}
+
+std::optional<std::uint32_t> hex4(std::string_view s, std::size_t at) noexcept
+{
+    if (s.size() - at < 4) return std::nullopt;
+    std::uint32_t v = 0;
+    for (std::size_t k = at; k < at + 4; ++k) {
+        const char c = s[k];
+        v <<= 4;
+        if      (c >= '0' && c <= '9') v |= std::uint32_t(c - '0');
+        else if (c >= 'a' && c <= 'f') v |= std::uint32_t(c - 'a' + 10);
+        else if (c >= 'A' && c <= 'F') v |= std::uint32_t(c - 'A' + 10);
+        else return std::nullopt;
+    }
+    return v;
+}
+
+void put_utf8(std::string& out, std::uint32_t cp)
+{
+    if (cp < 0x80) {
+        out.push_back(char(cp));
+    } else if (cp < 0x800) {
+        out.push_back(char(0xC0 | (cp >> 6)));
+        out.push_back(char(0x80 | (cp & 0x3F)));
+    } else if (cp < 0x10000) {
+        out.push_back(char(0xE0 | (cp >> 12)));
+        out.push_back(char(0x80 | ((cp >> 6) & 0x3F)));
+        out.push_back(char(0x80 | (cp & 0x3F)));
+    } else {
+        out.push_back(char(0xF0 | (cp >> 18)));
+        out.push_back(char(0x80 | ((cp >> 12) & 0x3F)));
+        out.push_back(char(0x80 | ((cp >> 6) & 0x3F)));
+        out.push_back(char(0x80 | (cp & 0x3F)));
+    }
+}
+
+std::unexpected<std::string> not_json(const char* what, std::size_t at)
+{
+    return errf("the CRS definition is not valid JSON: %s at byte %zu", what, at);
+}
+
+// Decodes the string whose quote is at s[at] into out and returns the byte
+// after its closing quote. \u0000 and unpaired surrogates are refused, so
+// every reader decodes the same text.
+std::expected<std::size_t, std::string>
+json_string(std::string_view s, std::size_t at, std::string& out)
+{
+    out.clear();
+    for (std::size_t i = at + 1; i < s.size(); ++i) {
+        const auto c = static_cast<unsigned char>(s[i]);
+        if (c == '"') return i + 1;
+        if (c < 0x20) return not_json("a control character in a string", i);
+        if (c != '\\') {
+            out.push_back(char(c));
+            continue;
+        }
+        const std::size_t escape = i++;
+        if (i == s.size()) break;
+        switch (s[i]) {
+        case '"':  out.push_back('"');  break;
+        case '\\': out.push_back('\\'); break;
+        case '/':  out.push_back('/');  break;
+        case 'b':  out.push_back('\b'); break;
+        case 'f':  out.push_back('\f'); break;
+        case 'n':  out.push_back('\n'); break;
+        case 'r':  out.push_back('\r'); break;
+        case 't':  out.push_back('\t'); break;
+        case 'u': {
+            auto cp = hex4(s, i + 1);
+            if (!cp) return not_json("a bad \\u escape", escape);
+            i += 4;
+            if (*cp == 0) return not_json("a \\u0000 escape", escape);
+            if (*cp >= 0xDC00 && *cp <= 0xDFFF) {
+                return not_json("an unpaired surrogate escape", escape);
+            }
+            if (*cp >= 0xD800 && *cp <= 0xDBFF) {
+                const bool pair = s.size() - i > 2 && s[i + 1] == '\\'
+                               && s[i + 2] == 'u';
+                auto low = pair ? hex4(s, i + 3) : std::nullopt;
+                if (!low || *low < 0xDC00 || *low > 0xDFFF) {
+                    return not_json("an unpaired surrogate escape", escape);
+                }
+                cp = 0x10000 + ((*cp - 0xD800) << 10) + (*low - 0xDC00);
+                i += 6;
+            }
+            put_utf8(out, *cp);
+            break;
+        }
+        default:
+            return not_json("a bad escape", escape);
+        }
+    }
+    return not_json("an unterminated string", at);
+}
+
+// Returns the byte after the number that starts at s[at].
+std::expected<std::size_t, std::string>
+json_number(std::string_view s, std::size_t at)
+{
+    auto digit = [&](std::size_t k) {
+        return k < s.size() && s[k] >= '0' && s[k] <= '9';
+    };
+    std::size_t i = at;
+    if (s[i] == '-') ++i;
+    if (!digit(i)) return not_json("a bad number", at);
+    if (s[i] == '0') ++i;
+    else while (digit(i)) ++i;
+    if (i < s.size() && s[i] == '.') {
+        if (!digit(++i)) return not_json("a bad number", at);
+        while (digit(i)) ++i;
+    }
+    if (i < s.size() && (s[i] == 'e' || s[i] == 'E')) {
+        ++i;
+        if (i < s.size() && (s[i] == '+' || s[i] == '-')) ++i;
+        if (!digit(i)) return not_json("a bad number", at);
+        while (digit(i)) ++i;
+    }
+    return i;
+}
+
+// One pass over the text with an explicit stack, so nesting costs heap, not
+// call depth. It keeps only the members the model needs.
+std::expected<CrsFacts, std::string> scan_projjson(std::string_view s)
+{
+    CrsFacts facts;
+    std::vector<Open> open;
+    std::string text;
+    std::size_t i = 0;
+
+    auto skip = [&] { while (i < s.size() && json_space(s[i])) ++i; };
+    // True when the open objects, outermost first, are reading these members.
+    auto at = [&](std::initializer_list<std::string_view> keys) {
+        if (open.size() != keys.size()) return false;
+        std::size_t k = 0;
+        for (const std::string_view key : keys) {
+            if (!open[k].object || open[k].key != key) return false;
+            ++k;
+        }
+        return true;
+    };
+    // A value replaces what an earlier member of the same name left.
+    auto starts = [&] {
+        if (at({"coordinate_system"})) facts.axes.reset();
+        if (at({"source_crs"})) {
+            facts.source_type.clear();
+            facts.source_axes.reset();
+        }
+        if (at({"source_crs", "coordinate_system"})) facts.source_axes.reset();
+    };
+    auto ends = [&](bool is_string, bool is_array, std::size_t count) {
+        if (at({"type"})) facts.type = is_string ? text : std::string();
+        if (at({"source_crs", "type"})) {
+            facts.source_type = is_string ? text : std::string();
+        }
+        const std::optional<std::size_t> axes =
+            is_array ? std::optional(count) : std::nullopt;
+        if (at({"coordinate_system", "axis"})) facts.axes = axes;
+        if (at({"source_crs", "coordinate_system", "axis"})) {
+            facts.source_axes = axes;
+        }
+        if (!open.empty() && !open.back().object) ++open.back().count;
+    };
+    // Reads a member name and its colon, leaving i at the value.
+    auto member = [&]() -> std::expected<void, std::string> {
+        skip();
+        if (i == s.size() || s[i] != '"') return not_json("a member name expected", i);
+        auto end = json_string(s, i, open.back().key);
+        if (!end) return std::unexpected(std::move(end.error()));
+        i = *end;
+        skip();
+        if (i == s.size() || s[i] != ':') return not_json("':' expected", i);
+        ++i;
+        return {};
+    };
+    auto close = [&] {
+        const Open done = std::move(open.back());
+        open.pop_back();
+        ends(false, !done.object, done.count);
+    };
+
+    bool want_value = true;
+    for (;;) {
+        skip();
+        if (want_value) {
+            if (i == s.size()) return not_json("a value expected", i);
+            starts();
+            const char c = s[i];
+            if (c == '{' || c == '[') {
+                if (open.size() == MAX_CRS_DEPTH) {
+                    return errf("the CRS definition nests deeper than %zu "
+                                "levels", MAX_CRS_DEPTH);
+                }
+                open.push_back({c == '{', {}, 0});
+                ++i;
+                skip();
+                if (i < s.size() && s[i] == (c == '{' ? '}' : ']')) {
+                    ++i;
+                    close();
+                    want_value = false;
+                } else if (c == '{') {
+                    if (auto ok = member(); !ok) return std::unexpected(ok.error());
+                }
+                continue;
+            }
+            std::expected<std::size_t, std::string> end;
+            if (c == '"') {
+                end = json_string(s, i, text);
+            } else if (c == '-' || (c >= '0' && c <= '9')) {
+                end = json_number(s, i);
+            } else if (s.substr(i, 4) == "true" || s.substr(i, 4) == "null") {
+                end = i + 4;
+            } else if (s.substr(i, 5) == "false") {
+                end = i + 5;
+            } else {
+                return not_json("a value expected", i);
+            }
+            if (!end) return std::unexpected(std::move(end.error()));
+            i = *end;
+            ends(c == '"', false, 0);
+            want_value = false;
+            continue;
+        }
+        if (open.empty()) {
+            if (i != s.size()) return not_json("text after the object", i);
+            return facts;
+        }
+        if (i == s.size()) return not_json("the text ends inside a container", i);
+        if (s[i] == ',') {
+            ++i;
+            if (open.back().object) {
+                if (auto ok = member(); !ok) return std::unexpected(ok.error());
+            }
+            want_value = true;
+        } else if (s[i] == (open.back().object ? '}' : ']')) {
+            ++i;
+            close();
+        } else {
+            return not_json("',' or a closing bracket expected", i);
+        }
+    }
+}
+
+// A type name goes into an error message only when it is a short identifier,
+// so a hostile definition cannot write into the message.
+bool plain_name(std::string_view name) noexcept
+{
+    return name.size() <= 40
+        && std::all_of(name.begin(), name.end(), [](char c) {
+               return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')
+                   || (c >= '0' && c <= '9');
+           });
+}
+
+}  // namespace
+
+std::expected<std::uint16_t, std::string>
+crs_definition_model(std::string_view text)
 {
     if (text.empty()) return err("the CRS definition is empty");
     if (text.size() > MAX_CRS_TEXT_BYTES) {
@@ -231,14 +511,40 @@ check_crs(std::string_view text)
         return err("the CRS definition contains a NUL byte");
     }
     if (!valid_utf8(text)) return err("the CRS definition is not valid UTF-8");
+    // WKT, PROJ strings and authority codes stop here with a clear message.
     if (text.front() != '{' || text.back() != '}') {
         return err("the CRS definition is not a PROJJSON object: it must start "
                    "with '{' and end with '}'");
     }
-    return {};
-}
+    auto facts = scan_projjson(text);
+    if (!facts) return std::unexpected(std::move(facts.error()));
 
-}  // namespace
+    // A BoundCRS adds a transformation to WGS 84; its source CRS is the one
+    // the coordinates are in.
+    const bool bound = facts->type == "BoundCRS";
+    const std::string_view type = bound ? facts->source_type : facts->type;
+    const std::optional<std::size_t> axes = bound ? facts->source_axes
+                                                  : facts->axes;
+    const char* what = bound ? "the source of the BoundCRS" : "the CRS definition";
+    if (type.empty()) return errf("%s has no type", what);
+    std::uint16_t model = MODEL_UNDEFINED;
+    if (type == "GeographicCRS" || type == "DerivedGeographicCRS") {
+        model = MODEL_GEOGRAPHIC;
+    } else if (type == "ProjectedCRS" || type == "DerivedProjectedCRS") {
+        model = MODEL_PROJECTED;
+    } else if (plain_name(type)) {
+        return errf("%s is of type %.*s; rumi stores a 2-D geographic or "
+                    "projected CRS", what, int(type.size()), type.data());
+    } else {
+        return errf("%s has a type rumi does not store", what);
+    }
+    if (!axes) return errf("%s has no coordinate_system axis list", what);
+    if (*axes != 2) {
+        return errf("%s has %zu axes; rumi stores a 2-D geographic or "
+                    "projected CRS", what, *axes);
+    }
+    return model;
+}
 
 std::expected<TimeAxis, std::string>
 axis_from_seconds(std::uint8_t type, std::span<const std::int64_t> seconds)
@@ -280,8 +586,8 @@ encode_trailer(const Trailer& trailer, std::uint16_t bands,
     }
     const bool has_crs = !trailer.crs.empty();
     if (has_crs) {
-        if (auto ok = check_crs(trailer.crs); !ok) {
-            return std::unexpected(ok.error());
+        if (auto ok = crs_definition_model(trailer.crs); !ok) {
+            return std::unexpected(std::move(ok.error()));
         }
     }
 
@@ -440,8 +746,8 @@ decode_trailer(std::span<const std::byte> bytes, std::uint16_t bands,
         }
         out.crs.assign(reinterpret_cast<const char*>(bytes.data() + at), n);
         at += n;
-        if (auto ok = check_crs(out.crs); !ok) {
-            return std::unexpected(ok.error());
+        if (auto ok = crs_definition_model(out.crs); !ok) {
+            return std::unexpected(std::move(ok.error()));
         }
         last = "CRS definition";
     }

@@ -68,7 +68,7 @@ or drop a local file, choose bands and render it over the map. See
 ## Scope
 
 The reader accepts complete `.rumi` files. It exposes the array shape, dtype,
-tile grid, frame index, affine transform, EPSG CRS, band descriptions and time
-coordinates. Time values are exact POSIX seconds represented as `bigint`;
+tile grid, frame index, affine transform, CRS as an EPSG code or PROJJSON, band
+descriptions and time coordinates. Time values are exact POSIX seconds represented as `bigint`;
 intervals are `[start, end]` pairs. Writing files and opening external `LOVE`
 headers are outside this reader. Pass `decoder` only to override GeoZL.

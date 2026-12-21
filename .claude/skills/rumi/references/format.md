@@ -78,7 +78,10 @@ base_frame_offset = 292 + external
   `GeoKeyDirectoryTag` is the header `(1, 1, 0, 3)` then three `(key, 0, 1, value)` keys:
   1024 model type (1 projected, 2 geographic), 1025 raster type (1 PixelIsArea,
   2 PixelIsPoint), and 3072 or 2048 with the EPSG code, or with 32767 when a version 2
-  trailer ends with the CRS as PROJJSON (uint16 length, then the text). Undefined georeferencing stores
+  trailer ends with the CRS as PROJJSON (uint16 length, then the text). Readers check
+  that text as JSON, at most 32 levels deep and without `\u0000` or unpaired surrogate
+  escapes, and its top-level `type` (or a BoundCRS's `source_crs`) must give the model
+  type, with two axes. Undefined georeferencing stores
   the matrix with 1, 1, 0, 1 on the diagonal, model type 0 and key 2048 with value 0.
 - `ModelPixelScaleTag`, `ModelTiepointTag`, `GeoDoubleParamsTag` and
   `GeoAsciiParamsTag` never appear.

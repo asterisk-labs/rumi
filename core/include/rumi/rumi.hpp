@@ -404,6 +404,11 @@ encode_trailer(const Trailer& trailer, std::uint16_t bands,
 decode_trailer(std::span<const std::byte> bytes, std::uint16_t bands,
                std::uint32_t time_count);
 
+// Checks a PROJJSON CRS definition and returns its GeoTIFF model,
+// MODEL_PROJECTED or MODEL_GEOGRAPHIC, from its type.
+[[nodiscard]] std::expected<std::uint16_t, std::string>
+crs_definition_model(std::string_view text);
+
 // Number of stored coordinates for T time steps.
 [[nodiscard]] constexpr std::uint64_t
 time_coord_count(std::uint8_t type, std::uint32_t t) noexcept {

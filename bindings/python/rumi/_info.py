@@ -75,12 +75,8 @@ def _shown(value) -> str:
     if isinstance(value, list):
         return _shown_axis(value)
     if isinstance(value, str) and value.startswith("{"):
-        # The reader checks the braces, not the JSON, so a file from another
-        # writer may hold text json cannot parse.
-        try:
-            name = json.loads(value).get("name")
-        except ValueError:
-            name = None
+        # The reader has checked the definition is a JSON object.
+        name = json.loads(value).get("name")
         return f"{name or 'unnamed'} (PROJJSON)"
     return str(value)
 

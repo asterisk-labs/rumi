@@ -664,10 +664,10 @@ def test_a_crs_definition_does_not_move_the_frames(tmp_path):
     assert defined.stat().st_size == coded.stat().st_size + 2 + len(SINUSOIDAL)
 
 
-def test_a_definition_json_cannot_parse_is_still_shown(tmp_path):
-    """The reader checks the braces only, so repr must not parse blindly."""
-    metadata = rumi.info(source=defined_file(tmp_path / "a.rumi", crs=b"{oops}"))
-    assert metadata.crs == "{oops}"
+def test_a_definition_without_a_name_is_shown(tmp_path):
+    crs = b'{"type":"ProjectedCRS","coordinate_system":{"axis":[{},{}]}}'
+    metadata = rumi.info(source=defined_file(tmp_path / "a.rumi", crs=crs))
+    assert metadata.crs == crs.decode()
     assert "unnamed (PROJJSON)" in repr(metadata)
 
 
@@ -679,6 +679,18 @@ def test_a_definition_json_cannot_parse_is_still_shown(tmp_path):
     ({"crs": b' {"type":"ProjectedCRS"}'}, "not a PROJJSON object"),
     ({"crs": b'{"name":"a\x00b"}'}, "NUL"),
     ({"crs": b'{"name":"\xc0\xaf"}'}, "not valid UTF-8"),
+    ({"crs": b"{oops}"}, "not valid JSON"),
+    ({"crs": b'{"type":"ProjectedCRS",}'}, "not valid JSON"),
+    ({"crs": b'{"name":"\\u0000"}'}, "u0000 escape"),
+    ({"crs": b'{"name":"\\udc00"}'}, "unpaired surrogate"),
+    ({"crs": b'{"a":' + b"[" * 40 + b"]" * 40 + b"}"}, "deeper than 32"),
+    ({"crs": b'{"type":"CompoundCRS"}'}, "of type CompoundCRS"),
+    ({"crs": b'{"type":"GeographicCRS","coordinate_system":{"axis":[{},{},{}]}}'},
+     "has 3 axes"),
+    ({"model": 2}, "GTModelType 2 is geographic, but the CRS definition is "
+                   "projected"),
+    ({"crs": SPHERE}, "GTModelType 1 is projected, but the CRS definition is "
+                      "geographic"),
     ({"version": 1}, "extra bytes after the time residuals"),
 ])
 def test_a_crs_definition_the_spec_forbids_is_refused(tmp_path, kwargs, because):

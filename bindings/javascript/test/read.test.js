@@ -377,10 +377,60 @@ test("rejects a CRS definition the GeoKeys do not match", async () => {
     [{ epsg: 32767, crs: "" }, /definition is empty/],
     [{ epsg: 32767, crs: 'PROJCRS["MODIS Sinusoidal"]' }, /not a PROJJSON object/],
     [{ epsg: 32767, crs: '{"name":"a\u0000b"}' }, /contains NUL/],
+    [{ epsg: 32767, crs: SPHERE, model: 1 }, /model 1 disagrees/],
+    [{ epsg: 32767, crs: SINUSOIDAL, model: 2 }, /model 2 disagrees/],
   ];
   for (const [options, message] of cases) {
     const fixture = makeFileRumi(options);
     await assert.rejects(() => openRumi(fixture.file, { decoder: identityDecoder }), message);
+  }
+});
+
+test("checks a CRS definition as the core does", async () => {
+  const axes = '"coordinate_system":{"axis":[{"name":"x"},{"name":"y"}]}';
+  const crs = (type) => `{"type":"${type}",${axes}}`;
+  const read = async (definition, model = 1) => {
+    const fixture = makeFileRumi({ epsg: 32767, crs: definition, model });
+    return (await openRumi(fixture.file, { decoder: identityDecoder })).info().crs;
+  };
+  for (const type of ["ProjectedCRS", "DerivedProjectedCRS"]) {
+    assert.equal(await read(crs(type)), crs(type));
+  }
+  for (const type of ["GeographicCRS", "DerivedGeographicCRS"]) {
+    assert.equal(await read(crs(type), 2), crs(type));
+  }
+  const bound = `{"type":"BoundCRS","source_crs":${SINUSOIDAL},"target_crs":${SPHERE}}`;
+  assert.equal(await read(bound), bound);
+  const escaped = '{"type":"Projected\\u0043RS","name":"\\ud83c\\udf0d",' + axes + "}";
+  assert.equal(await read(escaped), escaped);
+  // A repeated member counts the last time.
+  assert.equal(await read(`{"type":"CompoundCRS","type":"ProjectedCRS",${axes}}`),
+    `{"type":"CompoundCRS","type":"ProjectedCRS",${axes}}`);
+  const nested = (levels) => `{"type":"ProjectedCRS",${axes},"deep":`
+    + "[".repeat(levels - 1) + "]".repeat(levels - 1) + "}";
+  assert.equal(await read(nested(32)), nested(32));
+
+  const cases = [
+    ["{oops}", /not valid JSON/],
+    ['{"type":"ProjectedCRS",}', /not valid JSON/],
+    ['{"a":"\\u0000"}', /\\u0000 escape/],
+    ['{"a":"\\udc00"}', /unpaired surrogate/],
+    ['{"a":"\\ud800"}', /unpaired surrogate/],
+    ['{"a":"\\ud800\\u0041"}', /unpaired surrogate/],
+    [nested(33), /deeper than 32 levels/],
+    [`{"a":${"[".repeat(40000)}}`, /deeper than 32 levels/],
+    [crs("CompoundCRS"), /is of type CompoundCRS; rumi stores a 2-D/],
+    [crs("GeodeticCRS"), /is of type GeodeticCRS/],
+    [crs("Projected CRS"), /has a type rumi does not store/],
+    ['{"type":7}', /has no type/],
+    ['{"type":"BoundCRS"}', /source of the Rumi BoundCRS has no type/],
+    [`{"type":"ProjectedCRS","coordinate_system":{"axis":[{},{},{}]}}`, /has 3 axes/],
+    ['{"type":"ProjectedCRS","coordinate_system":{"axis":{}}}', /no coordinate_system axis/],
+    [`{"type":"ProjectedCRS",${axes},"coordinate_system":{}}`, /no coordinate_system axis/],
+    [`{"name":"x","datum":${crs("GeographicCRS")}}`, /has no type/],
+  ];
+  for (const [definition, message] of cases) {
+    await assert.rejects(() => read(definition), message);
   }
 });
 

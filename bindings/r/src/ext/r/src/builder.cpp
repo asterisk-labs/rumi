@@ -664,6 +664,16 @@ try {
         return bad("the trailer has a CRS definition, but the GeoKeys do not "
                    "name the user-defined CRS 32767");
     }
+    if (user_defined) {
+        // decode_trailer accepted the definition, so it has a model.
+        const std::uint16_t defined = *crs_definition_model(decoded->crs);
+        if (model != defined) {
+            return bad("GTModelType %llu is %s, but the CRS definition is %s",
+                       (unsigned long long)model,
+                       model == MODEL_GEOGRAPHIC ? "geographic" : "projected",
+                       defined == MODEL_GEOGRAPHIC ? "geographic" : "projected");
+        }
+    }
 
     BlobHeader bh{};
     bh.image_width       = static_cast<std::uint32_t>(iw);

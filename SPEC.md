@@ -537,8 +537,8 @@ key, and the trailer carries its [definition](#crs-definition). Unlike GeoTIFF,
 no other GeoKey describes it. The two tags keep their 160 bytes, so the header
 and every frame offset are those of the same raster with an EPSG code.
 
-`GTModelTypeGeoKey` is `2` for a geographic definition and `1` for a projected
-one, and the CRS key follows it as above. The transform keeps GeoTIFF's axis
+`GTModelTypeGeoKey` is the [model](#crs-definition) the definition gives, `2`
+geographic or `1` projected, and the CRS key follows it as above. The transform keeps GeoTIFF's axis
 order, `x` east or longitude and `y` north or latitude, whatever order the
 definition gives its axes. A reader MUST reject a file whose CRS key holds
 `32767` without a CRS definition in the trailer, or whose trailer has a CRS
@@ -779,16 +779,29 @@ stored as its length `n`, at least 1, followed by `n` bytes.
 | n    | bytes  | crs  |
 
 The definition is [PROJJSON](https://proj.org/specifications/projjson.html), the
-JSON encoding of the ISO 19162:2019 (WKT2) CRS model that PROJ defines. A
-writer MUST store one JSON object, with nothing before its opening `{` or after
-its closing `}`, that describes a two-dimensional geographic or projected CRS,
-or such a CRS bound to a transformation, whose type agrees with
+JSON encoding of the ISO 19162:2019 (WKT2) CRS model that PROJ defines. It MUST
+be one JSON object as RFC 8259 defines it, with nothing before its opening `{`
+or after its closing `}`. It MUST NOT nest objects and arrays more than 32
+deep, counting the outer object. Its strings MUST NOT contain the escape
+`\u0000` or an escaped surrogate that is not part of a pair.
+
+The top-level member `type` gives the model, which MUST agree with
 `GTModelTypeGeoKey`.
 
+| type                                    | GTModelTypeGeoKey |
+| --------------------------------------- | ----------------- |
+| `GeographicCRS`, `DerivedGeographicCRS` | `2` geographic    |
+| `ProjectedCRS`, `DerivedProjectedCRS`   | `1` projected     |
+
+A `BoundCRS`, a CRS bound to a transformation, takes the model of its member
+`source_crs`. The member `axis` of the `coordinate_system` of the CRS, or of
+its `source_crs`, MUST be an array of two axes. When a member name repeats in
+one object, the last one counts, as in PROJ.
+
 A reader MUST reject a definition that is empty, is not valid UTF-8, contains
-the byte `0x00`, or does not start with `{` and end with `}`. It need not parse
-the JSON; telling what the definition describes takes PROJ or an equivalent.
-The bytes are not canonical: two definitions of one CRS may differ.
+the byte `0x00`, or breaks a rule of this section. It need not check the
+definition further; telling whether PROJ accepts it takes PROJ or an
+equivalent. The bytes are not canonical: two definitions of one CRS may differ.
 
 This paragraph is informative. PROJ writes the MODIS sinusoidal grid in about
 1 KB of PROJJSON, which GeoParquet, GeoArrow and STAC `proj:projjson` take as

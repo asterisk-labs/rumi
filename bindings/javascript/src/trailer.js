@@ -8,6 +8,99 @@ const FIXED_SIZE = 22;
 const INT64_MIN = -(1n << 63n);
 const INT64_MAX = (1n << 63n) - 1n;
 
+// PROJ writes PROJJSON nested 4 to 7 levels deep. The cap matches the core.
+const MAX_CRS_DEPTH = 32;
+const HEX4 = /^[0-9A-Fa-f]{4}$/;
+
+function notJson(what) {
+  return new Error(`Rumi CRS definition is not valid JSON: ${what}`);
+}
+
+// JSON.parse accepts deep nesting, \u0000 and unpaired surrogate escapes,
+// which the core refuses, so the raw text is scanned for them first.
+function scanProjjson(text) {
+  let depth = 0;
+  let inString = false;
+  for (let i = 0; i < text.length; i += 1) {
+    const c = text[i];
+    if (!inString) {
+      if (c === '"') inString = true;
+      else if (c === "{" || c === "[") {
+        depth += 1;
+        if (depth > MAX_CRS_DEPTH) {
+          throw new Error(`Rumi CRS definition nests deeper than ${MAX_CRS_DEPTH} levels`);
+        }
+      } else if (c === "}" || c === "]") depth -= 1;
+    } else if (c === '"') {
+      inString = false;
+    } else if (c === "\\") {
+      const hex = text.slice(i + 2, i + 6);
+      if (text[i + 1] !== "u" || !HEX4.test(hex)) {
+        i += 1;
+        continue;
+      }
+      const unit = Number.parseInt(hex, 16);
+      if (unit === 0) throw notJson("a \\u0000 escape");
+      if (unit >= 0xdc00 && unit <= 0xdfff) throw notJson("an unpaired surrogate escape");
+      if (unit >= 0xd800 && unit <= 0xdbff) {
+        const low = text.slice(i + 8, i + 12);
+        const next = text.slice(i + 6, i + 8) === "\\u" && HEX4.test(low)
+          ? Number.parseInt(low, 16)
+          : -1;
+        if (next < 0xdc00 || next > 0xdfff) throw notJson("an unpaired surrogate escape");
+        i += 6;
+      }
+      i += 5;
+    }
+  }
+}
+
+function isObject(value) {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function member(value, key) {
+  return isObject(value) && Object.hasOwn(value, key) ? value[key] : undefined;
+}
+
+// Checks a PROJJSON definition and returns its GeoTIFF model, 1 projected or
+// 2 geographic, as the core does.
+function crsModel(text) {
+  if (text.length === 0) throw new Error("Rumi CRS definition is empty");
+  if (text.includes("\0")) throw new Error("Rumi CRS definition contains NUL");
+  if (!text.startsWith("{") || !text.endsWith("}")) {
+    throw new Error("Rumi CRS definition is not a PROJJSON object");
+  }
+  scanProjjson(text);
+  let value;
+  try {
+    value = JSON.parse(text);
+  } catch {
+    throw notJson("JSON.parse refuses it");
+  }
+  // A BoundCRS adds a transformation to WGS 84; its source CRS is the one
+  // the coordinates are in.
+  const bound = member(value, "type") === "BoundCRS";
+  const crs = bound ? member(value, "source_crs") : value;
+  const what = bound ? "the source of the Rumi BoundCRS" : "Rumi CRS definition";
+  const type = typeof member(crs, "type") === "string" ? member(crs, "type") : "";
+  if (type === "") throw new Error(`${what} has no type`);
+  let model;
+  if (type === "GeographicCRS" || type === "DerivedGeographicCRS") model = 2;
+  else if (type === "ProjectedCRS" || type === "DerivedProjectedCRS") model = 1;
+  else if (/^[A-Za-z0-9]{1,40}$/.test(type)) {
+    throw new Error(`${what} is of type ${type}; rumi stores a 2-D geographic or projected CRS`);
+  } else {
+    throw new Error(`${what} has a type rumi does not store`);
+  }
+  const axes = member(member(crs, "coordinate_system"), "axis");
+  if (!Array.isArray(axes)) throw new Error(`${what} has no coordinate_system axis list`);
+  if (axes.length !== 2) {
+    throw new Error(`${what} has ${axes.length} axes; rumi stores a 2-D geographic or projected CRS`);
+  }
+  return model;
+}
+
 function floorDiv(value, divisor) {
   return value >= 0n
     ? value / divisor
@@ -127,6 +220,7 @@ export async function readTrailer(
   const packedLength = Math.ceil(coordinateCount * timeBits / 8);
   const packed = take(packedLength);
   let crs = null;
+  let model = null;
   if (version === VERSION_CRS) {
     const lengthBytes = take(2);
     const length = new DataView(
@@ -140,10 +234,7 @@ export async function readTrailer(
     } catch {
       throw new Error("Rumi CRS definition is not valid UTF-8");
     }
-    if (crs.includes("\0")) throw new Error("Rumi CRS definition contains NUL");
-    if (!crs.startsWith("{") || !crs.endsWith("}")) {
-      throw new Error("Rumi CRS definition is not a PROJJSON object");
-    }
+    model = crsModel(crs);
   }
   if (cursor !== bytes.byteLength) throw new Error("Rumi file has bytes after its trailer");
   const spare = packedLength * 8 - coordinateCount * timeBits;
@@ -202,6 +293,7 @@ export async function readTrailer(
     time: freezeTime(timeKind, seconds),
     timeKind,
     crs,
+    crsModel: model,
     end: offset + BigInt(cursor),
   });
 }

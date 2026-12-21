@@ -50,6 +50,38 @@ CASES = [
 ]
 
 
+# Definitions readers refuse, swapped into the trailer of the PROJJSON seed so
+# the fuzzer starts from each check of the JSON scan. The geographic one
+# disagrees with the projected GeoKeys of that seed.
+HOSTILE_CRS = {
+    "crs_deep": b'{"type":"ProjectedCRS","a":' + b"[" * 40 + b"]" * 40 + b"}",
+    "crs_unterminated": b'{"type":"ProjectedCRS","name":"x}',
+    "crs_bad_escape": b'{"type":"ProjectedCRS","name":"\\x"}',
+    "crs_nul_escape": b'{"type":"ProjectedCRS","name":"\\u0000"}',
+    "crs_surrogate": b'{"type":"ProjectedCRS","name":"\\ud800\\u0041"}',
+    "crs_compound": b'{"type":"CompoundCRS","name":"x","components":[]}',
+    "crs_geographic": (
+        b'{"type":"GeographicCRS","name":"MODIS Sphere","datum":{"type":"Geod'
+        b'eticReferenceFrame","name":"unknown","ellipsoid":{"name":"unknown","'
+        b'radius":6371007.181}},"coordinate_system":{"subtype":"ellipsoidal","'
+        b'axis":[{"name":"Longitude","abbreviation":"lon","direction":"east","'
+        b'unit":"degree"},{"name":"Latitude","abbreviation":"lat","direction":'
+        b'"north","unit":"degree"}]}}'),
+}
+
+
+def hostile_crs(files: pathlib.Path) -> int:
+    """Write each refused definition into a copy of the PROJJSON seed."""
+    path = files / "image_projjson"
+    seed = path.read_bytes()
+    text = rumi.info(source=path).crs.encode()
+    head = seed[:-(2 + len(text))]
+    assert seed[len(head):len(head) + 2] == len(text).to_bytes(2, "little")
+    for name, crs in HOSTILE_CRS.items():
+        (files / name).write_bytes(head + len(crs).to_bytes(2, "little") + crs)
+    return len(HOSTILE_CRS)
+
+
 def build(out_files: pathlib.Path, out_header: pathlib.Path) -> int:
     for name, shape, tile, pattern, kw in CASES:
         arr = np.arange(int(np.prod(shape)), dtype=np.uint16).reshape(shape)
@@ -66,7 +98,7 @@ def build(out_files: pathlib.Path, out_header: pathlib.Path) -> int:
         labels = {"bands": TEXTS[:tf.bands], "time": days}
         blob = write_frames(path, tf["compressed"], tf, **{**labels, **kw})
         (out_header / name).write_bytes(blob)
-    return len(CASES)
+    return len(CASES) + hostile_crs(out_files)
 
 
 def main() -> int:

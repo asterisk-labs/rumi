@@ -2570,6 +2570,158 @@ constexpr const char* SINUSOIDAL =
     R"(Easting","abbreviation":"E","direction":"east","unit":"metre"},{"name")"
     R"(:"Northing","abbreviation":"N","direction":"north","unit":"metre"}]}})";
 
+constexpr const char* SPHERE =
+    R"({"type":"GeographicCRS","name":"MODIS Sphere","datum":{"type":"Geodet)"
+    R"(icReferenceFrame","name":"unknown","ellipsoid":{"name":"unknown","rad)"
+    R"(ius":6371007.181}},"coordinate_system":{"subtype":"ellipsoidal","axis)"
+    R"(":[{"name":"Longitude","abbreviation":"lon","direction":"east","unit")"
+    R"(:"degree"},{"name":"Latitude","abbreviation":"lat","direction":"north)"
+    R"(","unit":"degree"}]}})";
+
+void test_crs_definition()
+{
+    auto model = [](std::string_view text) {
+        auto m = rumi::crs_definition_model(text);
+        return m ? int(*m) : -1;
+    };
+    auto says = [](std::string_view text, const char* what) {
+        auto m = rumi::crs_definition_model(text);
+        const std::string e = m ? std::string() : m.error();
+        const bool found = e.find(what) != std::string::npos;
+        if (!found) std::printf("  got: %s\n", e.c_str());
+        return found;
+    };
+    const std::string two_axes =
+        R"("coordinate_system":{"axis":[{"name":"x"},{"name":"y"}]})";
+    auto crs = [&](std::string_view type) {
+        return R"({"type":")" + std::string(type) + R"(",)" + two_axes + "}";
+    };
+    const int projected  = rumi::MODEL_PROJECTED;
+    const int geographic = rumi::MODEL_GEOGRAPHIC;
+
+    CASE("the model comes from the PROJJSON type")
+    EQ(model(SINUSOIDAL), projected);
+    EQ(model(SPHERE), geographic);
+    EQ(model(crs("ProjectedCRS")), projected);
+    EQ(model(crs("DerivedProjectedCRS")), projected);
+    EQ(model(crs("GeographicCRS")), geographic);
+    EQ(model(crs("DerivedGeographicCRS")), geographic);
+    // A BoundCRS takes the model and the axes of its source CRS.
+    const std::string bound = R"({"type":"BoundCRS","source_crs":)"
+        + std::string(SINUSOIDAL) + R"(,"target_crs":)" + SPHERE
+        + R"(,"transformation":{"name":"x","method":{"name":"y"}}})";
+    EQ(model(bound), projected);
+    // Whitespace, escapes, numbers and literals the JSON grammar allows; the
+    // type is compared after its escapes are decoded.
+    const std::string varied =
+        "{ \"type\" : \"Geographic\\u0043RS\" ,\n\t\r"
+        R"("n":[-0.5e+3,0,1E2,2.25E-1,true,false,null,{},[],"",{"a":[]}],)"
+        R"("name":"\"\\\/\b\f\n\r\t🌍é)" "\xC3\xA9\x7F" R"(",)"
+        + two_axes + " }";
+    EQ(model(varied), geographic);
+
+    CASE("a repeated member counts the last time, as in PROJ and JSON.parse")
+    EQ(model(R"({"type":"CompoundCRS","type":"ProjectedCRS",)" + two_axes + "}"),
+       projected);
+    OK(says(R"({"type":"ProjectedCRS","type":"CompoundCRS",)" + two_axes + "}",
+            "is of type CompoundCRS"));
+    OK(says(R"({"type":"ProjectedCRS",)" + two_axes
+                + R"(,"coordinate_system":{}})",
+            "has no coordinate_system axis list"));
+    OK(says(R"({"type":"ProjectedCRS","coordinate_system":{"axis":[{},{}],)"
+            R"("axis":[{},{},{}]}})", "has 3 axes"));
+    OK(says(R"({"type":"BoundCRS","source_crs":)" + crs("ProjectedCRS")
+                + R"(,"source_crs":{"type":"EngineeringCRS"}})",
+            "the source of the BoundCRS is of type EngineeringCRS"));
+    // Only the top level and the source of a BoundCRS count.
+    OK(says(R"({"name":"x","datum":{"type":"GeographicCRS",)" + two_axes + "}}",
+            "the CRS definition has no type"));
+    OK(says(R"({"type":"ProjectedCRS","datum":{)" + two_axes + "}}",
+            "has no coordinate_system axis list"));
+
+    CASE("anything but a 2-D geographic or projected CRS is refused")
+    OK(says(crs("CompoundCRS"), "the CRS definition is of type CompoundCRS; "
+                                "rumi stores a 2-D geographic or projected CRS"));
+    OK(says(crs("GeodeticCRS"), "is of type GeodeticCRS"));
+    OK(says(crs("EngineeringCRS"), "is of type EngineeringCRS"));
+    OK(says(crs("VerticalCRS"), "is of type VerticalCRS"));
+    OK(says(R"({"type":"GeographicCRS","coordinate_system":{"axis":[{},{},{}]}})",
+            "has 3 axes"));
+    OK(says(R"({"type":"ProjectedCRS","coordinate_system":{"axis":[]}})",
+            "has 0 axes"));
+    OK(says(R"({"type":"ProjectedCRS","coordinate_system":{"axis":{}}})",
+            "has no coordinate_system axis list"));
+    OK(says(R"({"type":"ProjectedCRS"})", "has no coordinate_system axis list"));
+    OK(says(R"({"type":7,)" + two_axes + "}", "the CRS definition has no type"));
+    OK(says(R"({"type":"BoundCRS"})", "the source of the BoundCRS has no type"));
+    OK(says(R"({"type":"BoundCRS","source_crs":{"type":"ProjectedCRS"}})",
+            "the source of the BoundCRS has no coordinate_system axis list"));
+    // A type that is not a short identifier is not echoed back.
+    OK(says(R"({"type":"Projected CRS\nforged",)" + two_axes + "}",
+            "the CRS definition has a type rumi does not store"));
+    OK(says(crs(std::string(41, 'A')), "has a type rumi does not store"));
+
+    CASE("the definition is checked as JSON")
+    OK(says("", "the CRS definition is empty"));
+    OK(says(R"(PROJCRS["x"])", "not a PROJJSON object"));
+    OK(says(R"( {"type":"ProjectedCRS"})", "not a PROJJSON object"));
+    OK(says(R"({"type":"ProjectedCRS"} )", "not a PROJJSON object"));
+    OK(says(R"({"type":"ProjectedCRS"}{"a":1})", "text after the object at byte 23"));
+    OK(says(R"({"type":"ProjectedCRS",})", "a member name expected"));
+    OK(says(R"({"a":[1,]})", "a value expected"));
+    OK(says(R"({"a":})", "a value expected"));
+    OK(says(R"({"type" "ProjectedCRS"})", "':' expected"));
+    OK(says(R"({"type":"ProjectedCRS" "a":1})", "',' or a closing bracket"));
+    OK(says(R"({"a":[1}})", "',' or a closing bracket"));
+    OK(says(R"({"a":{"b":1]})", "',' or a closing bracket"));
+    OK(says(R"({"a":[1})", "',' or a closing bracket"));
+    OK(says(R"({"a":{})", "the text ends inside a container"));
+    OK(says(R"({'type':1})", "a member name expected"));
+    OK(says(R"({"a":tru})", "a value expected"));
+    OK(says(R"({"a":nul})", "a value expected"));
+    OK(says(R"({"a":NaN})", "a value expected"));
+    OK(says(R"({"a":+1})", "a value expected"));
+    OK(says(R"({"a":.5})", "a value expected"));
+    OK(says(R"({"a":01})", "',' or a closing bracket"));
+    OK(says(R"({"a":1.})", "a bad number"));
+    OK(says(R"({"a":1e})", "a bad number"));
+    OK(says(R"({"a":-})", "a bad number"));
+    OK(says(R"({"a":"x})", "an unterminated string"));
+    OK(says(R"({"a":"x\"})", "an unterminated string"));
+    OK(says(R"({"a":"x\})", "a bad escape at byte 7"));
+    OK(says(R"({"a":"\x"})", "a bad escape at byte 6"));
+    OK(says(R"({"a":"\u12G4"})", "a bad \\u escape"));
+    OK(says(R"({"a":"\u12"})", "a bad \\u escape"));
+    OK(says(R"({"a":"\u0000"})", "a \\u0000 escape"));
+    OK(says(R"({"\u0000":1})", "a \\u0000 escape"));
+    OK(says(R"({"a":"\udc00"})", "an unpaired surrogate escape"));
+    OK(says(R"({"a":"\ud800"})", "an unpaired surrogate escape"));
+    OK(says(R"({"a":"\ud800A"})", "an unpaired surrogate escape"));
+    OK(says(R"({"a":"\ud800\ud800"})", "an unpaired surrogate escape"));
+    OK(says(R"({"a":"\ud800\"})", "an unpaired surrogate escape"));
+    OK(says("{\"a\":\"\x01\"}", "a control character in a string"));
+    OK(says("{\"a\":\"\t\"}", "a control character in a string"));
+    OK(says(std::string("{\"a\":\"\0\"}", 9), "contains a NUL byte"));
+    OK(says("{\"a\":\"\xC0\xAF\"}", "not valid UTF-8"));
+    OK(says("{\"a\":\"\xED\xA0\x80\"}", "not valid UTF-8"));
+    OK(says("{" + std::string(65534, ' ') + "}", "past the 65535"));
+
+    CASE("nesting stops at 32 levels, without recursion")
+    auto nested = [](std::size_t levels, char open, char close) {
+        return R"({"type":"ProjectedCRS","coordinate_system":{"axis":[{},{}]},)"
+               R"("deep":)" + std::string(levels - 1, open)
+               + std::string(levels - 1, close) + "}";
+    };
+    EQ(model(nested(32, '[', ']')), projected);
+    OK(says(nested(33, '[', ']'), "nests deeper than 32 levels"));
+    // A definition as long as a trailer allows, all brackets, fails fast.
+    OK(says("{\"a\":" + std::string(65529, '[') + "}",
+            "nests deeper than 32 levels"));
+    std::string objects = "{";
+    for (int i = 0; i < 40; ++i) objects += R"("a":{)";
+    OK(says(objects + std::string(41, '}'), "nests deeper than 32 levels"));
+}
+
 void test_trailer_crs()
 {
     using rumi::TimeAxis;
@@ -2618,8 +2770,13 @@ void test_trailer_crs()
     OK(says(refusal(" {} "), "not a PROJJSON object"));
     OK(says(refusal(std::string("{\0}", 3)), "contains a NUL"));
     OK(says(refusal("{\xC0\xAF}"), "not valid UTF-8"));
-    OK(says(refusal("{" + std::string(65534, ' ') + "}"), "past the 65535"));
-    OK(refusal("{" + std::string(65533, ' ') + "}").empty());
+    // The longest definition a trailer stores is 65535 bytes.
+    const std::size_t pad = rumi::MAX_CRS_TEXT_BYTES - std::strlen(SINUSOIDAL);
+    OK(refusal("{" + std::string(pad, ' ') + (SINUSOIDAL + 1)).empty());
+    OK(says(refusal("{" + std::string(pad + 1, ' ') + (SINUSOIDAL + 1)),
+            "past the 65535"));
+    OK(says(refusal(R"({"type":"CompoundCRS"})"), "is of type CompoundCRS"));
+    OK(says(refusal(R"({"type":"ProjectedCRS",})"), "not valid JSON"));
 
     CASE("a reader refuses a damaged CRS definition")
     const std::size_t len_at = v1->size();
@@ -2745,6 +2902,26 @@ void test_user_defined_crs()
     OK(!rumi::build_user_geokeys(3, false).has_value());
     OK(!rumi::build_geokeys(rumi::CRS_USER_DEFINED, false).has_value());
 
+    CASE("a reader checks the GeoKeys model against the definition")
+    auto sphere = user;
+    sphere.trailer.crs = SPHERE;
+    sphere.crs_model   = rumi::MODEL_GEOGRAPHIC;
+    const std::string sphere_path = base + "_sphere.rumi";
+    OK(rumi::write_file(sphere_path.c_str(), sphere, ptrs.data(), sizes.data(),
+                        n).has_value());
+    const auto sphere_bytes = file_bytes(sphere_path);
+    std::remove(sphere_path.c_str());
+    OK(index_error(sphere_bytes).empty());
+    // A projected header with the sphere's trailer: the frames end alike.
+    const std::size_t user_end = user_bytes.size()
+        - rumi::encode_trailer(user.trailer, 1, 1)->size();
+    std::vector<std::byte> mixed(user_bytes.begin(),
+                                 user_bytes.begin() + user_end);
+    mixed.insert(mixed.end(), sphere_bytes.begin() + user_end,
+                 sphere_bytes.end());
+    OK(says(index_error(mixed), "GTModelType 1 is projected, but the CRS "
+                                "definition is geographic"));
+
     CASE("the writer pairs EPSG 32767 with a definition and a model")
     auto refusal = [&](rumi::WriteDesc d) {
         const std::string path = base + "_refused.rumi";
@@ -2851,6 +3028,7 @@ int main()
     test_trailer_bands();
     test_trailer_malformed();
     test_trailer_budgets();
+    test_crs_definition();
     test_trailer_crs();
     test_user_defined_crs();
     test_c_api_metadata();
