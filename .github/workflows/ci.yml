@@ -71,6 +71,15 @@ jobs:
       - name: Test R and Julia readers
         shell: bash -el {0}
         run: make bindings-test
+      # Pkg.test installs ArchGDAL, which the Julia writer uses for a CRS with
+      # no EPSG code.
+      - name: Test the Julia ArchGDAL extension
+        if: matrix.julia == '1.12'
+        shell: bash -el {0}
+        run: |
+          RUMI_LIB="$PWD/core/build/librumi.so" \
+            julia --startup-file=no --project=bindings/julia \
+              -e 'using Pkg; Pkg.test()'
       - name: Check R documentation
         if: matrix.julia == '1.12'
         shell: bash -el {0}

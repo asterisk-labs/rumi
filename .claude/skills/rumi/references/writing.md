@@ -207,7 +207,8 @@ rumi.write("scene.rumi", frames, bands=bands, time=time,
   PROJJSON and takes the model from its `type`: only a 2-D geographic or projected CRS
   is stored, and compound, vertical, geocentric and engineering CRSs raise `the CRS
   definition is of type CompoundCRS; rumi stores a 2-D geographic or projected CRS`.
-  R does the same through the optional sf package; PROJJSON text needs no sf.
+  R does the same through the optional sf package and Julia through `using ArchGDAL`;
+  PROJJSON text needs neither.
 - `transform` and `crs` travel together. Without them the file records undefined
   georeferencing, and `Metadata.transform` and `Metadata.crs` are `None`.
 - `pixel_is_point=True` records PixelIsPoint; the default is PixelIsArea.

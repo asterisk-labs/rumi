@@ -36,16 +36,35 @@ function _transform(transform)
     return Cdouble[values[i] for i in 1:6]
 end
 
-function _epsg(crs)
-    code = if crs isa Integer && !(crs isa Bool)
-        crs
-    elseif crs isa AbstractString
-        m = match(r"^(?:[Ee][Pp][Ss][Gg]:)?([0-9]+)$", strip(crs))
-        m === nothing ? nothing : tryparse(Int, m.captures[1])
-    end
+const RUMI_CRS_USER_DEFINED = UInt32(32767)
+
+function _epsg(code)
     code !== nothing && 1 <= code <= typemax(UInt32) ||
         throw(ArgumentError("crs must be an EPSG code such as 32631 or \"EPSG:32631\""))
     return UInt32(code)
+end
+
+# ArchGDAL turns any other CRS into PROJJSON through ext/RumiArchGDALExt.jl.
+struct _GDAL end
+function _crs_definition end
+
+# The EPSG code, and the PROJJSON of a CRS with no EPSG code.
+function _crs(crs)
+    crs isa Real && return _epsg(crs isa Integer && !(crs isa Bool) ? crs : nothing), nothing
+    if crs isa AbstractString
+        m = match(r"^(?:[Ee][Pp][Ss][Gg]:)?([0-9]+)$", strip(crs))
+        m === nothing || return _epsg(tryparse(Int, m.captures[1])), nothing
+        # PROJJSON text goes in as given; the core checks it.
+        if startswith(crs, "{")
+            '\0' in crs && throw(ArgumentError(
+                "crs contains a NUL character, which a C string cannot carry"))
+            return RUMI_CRS_USER_DEFINED, String(crs)
+        end
+    end
+    Base.get_extension(@__MODULE__, :RumiArchGDALExt) === nothing && throw(ArgumentError(
+        "crs $(repr(crs)) is not an EPSG code; rumi stores it as PROJJSON, " *
+        "which needs ArchGDAL: run `using ArchGDAL` first"))
+    return Base.invokelatest(_crs_definition, _GDAL(), crs)
 end
 
 # The core checks the count, emptiness, UTF-8 and uniqueness of the texts.
@@ -77,7 +96,11 @@ incomplete file.
 `bands` names each band, as a vector or tuple of strings. `time` has one
 `Date`, `DateTime` or ISO string per step, or a `(start, end)` pair per step.
 Dates and datetimes are UTC. `transform` takes six rasterio-order affine
-coefficients and requires an EPSG `crs`.
+coefficients and requires a `crs`: an EPSG code such as `32631` or
+`"EPSG:32631"`, or PROJJSON text, stored as given. Any other CRS, such as
+`"ESRI:54009"` or a PROJ string, needs `using ArchGDAL` and is stored as its
+EPSG code when it is that CRS, else as PROJJSON. Only a 2-D geographic or
+projected CRS is stored.
 """
 function write(path::AbstractString, frames::FrameTable{T}; bands, time,
                transform=nothing, crs=nothing, pixel_is_point=false) where {T}
@@ -85,13 +108,13 @@ function write(path::AbstractString, frames::FrameTable{T}; bands, time,
         "pixel_is_point must be true or false, got $(repr(pixel_is_point))"))
     payloads = _payloads(frames)
     coefficients = transform === nothing ? Cdouble[] : _transform(transform)
-    epsg = crs === nothing ? UInt32(0) : _epsg(crs)
+    epsg, projjson = crs === nothing ? (UInt32(0), nothing) : _crs(crs)
     texts = _band_texts(bands)
     kind, seconds = _time_axis(time)
 
     out = Ref{Ptr{UInt8}}(C_NULL)
     out_size = Ref{Csize_t}(0)
-    GC.@preserve payloads coefficients texts seconds begin
+    GC.@preserve payloads coefficients texts seconds projjson begin
         text_ptrs = [pointer(text) for text in texts]
         frame_ptrs = [pointer(payload) for payload in payloads]
         sizes = Csize_t[length(payload) for payload in payloads]
@@ -102,7 +125,7 @@ function write(path::AbstractString, frames::FrameTable{T}; bands, time,
                 isempty(coefficients) ? C_NULL : pointer(coefficients), epsg,
                 pixel_is_point, frames.frame_unit,
                 pointer(text_ptrs), length(texts), kind, pointer(seconds), length(seconds),
-                C_NULL,
+                projjson === nothing ? C_NULL : pointer(projjson),
             )
             _check(ccall(
                 _sym(:rumi_write), Cint,

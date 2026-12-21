@@ -691,3 +691,66 @@ end
     @test message(() -> Rumi.GeoZL.compress(Int16.(tile), Rumi.GeoZL.graph(tile, m))) ==
           "this graph was built for dtype uint16, got int16"
 end
+
+const SPHERE = """{"type":"GeographicCRS","name":"MODIS Sphere","datum":{"type":\
+"GeodeticReferenceFrame","name":"unknown","ellipsoid":{"name":"unknown","radius":\
+6371007.181}},"coordinate_system":{"subtype":"ellipsoidal","axis":[{"name":"Longitude",\
+"abbreviation":"lon","direction":"east","unit":"degree"},{"name":"Latitude",\
+"abbreviation":"lat","direction":"north","unit":"degree"}]}}"""
+const MODIS = (463.3127, 0.0, -20015109.354, 0.0, -463.3127, 10007554.677)
+
+function write_crs(crs)
+    path = tempname() * ".rumi"
+    table = Rumi.frames(image, LAYOUT; tile_size=2)
+    table.compressed .= Ref(UInt8[1])
+    header = Rumi.write(path, table; bands=["B04", "B08"], time=["2025-08-08"],
+                        transform=MODIS, crs)
+    metadata = Rumi.info(path; header)
+    rm(path)
+    return metadata
+end
+
+@testset "a CRS with no EPSG code, without ArchGDAL" begin
+    @test Base.get_extension(Rumi, :RumiArchGDALExt) === nothing
+    stored = write_crs(SPHERE)
+    @test stored.crs == SPHERE
+    @test stored.transform == MODIS
+    @test_throws "needs ArchGDAL" write_crs("ESRI:54009")
+    @test_throws "of type CompoundCRS" write_crs("""{"type":"CompoundCRS"}""")
+    @test_throws "not valid JSON" write_crs("{oops}")
+    @test_throws "NUL" write_crs(SPHERE * "\0")
+    @test_throws "EPSG code" write_crs(1.5)
+    @test_throws "EPSG code" write_crs(true)
+end
+
+# ArchGDAL is a test dependency, but a bare runtests.jl run may lack it.
+const HAS_ARCHGDAL = Base.find_package("ArchGDAL") !== nothing
+HAS_ARCHGDAL && @eval using ArchGDAL
+
+@testset "a CRS through ArchGDAL" begin
+    if !HAS_ARCHGDAL
+        @test_skip "ArchGDAL is not installed"
+    else
+        @test Base.get_extension(Rumi, :RumiArchGDALExt) !== nothing
+        modis = write_crs("+proj=sinu +R=6371007.181 +units=m +no_defs")
+        @test modis.crs isa String
+        @test occursin("\"type\":\"ProjectedCRS\"", modis.crs)
+        @test occursin("\"radius\":6371007.181", modis.crs)
+        @test !occursin('\n', modis.crs)
+        @test modis.transform == MODIS
+        @test occursin("Mollweide", write_crs("ESRI:54009").crs)
+        @test occursin("\"type\":\"GeographicCRS\"", write_crs("OGC:CRS84").crs)
+        @test occursin("\"type\":\"GeographicCRS\"",
+                       write_crs(ArchGDAL.GFT.ProjString("+proj=longlat +R=6371007.181")).crs)
+        # A CRS that is an EPSG CRS is stored as its code.
+        @test write_crs(ArchGDAL.importEPSG(32631)).crs == 32631
+        @test write_crs(ArchGDAL.toWKT(ArchGDAL.importEPSG(32631))).crs == 32631
+        @test write_crs(SPHERE).crs == SPHERE
+        @test_throws "of type CompoundCRS" write_crs("EPSG:4326+5773")
+        @test_throws "of type GeodeticCRS" write_crs("+proj=geocent +ellps=WGS84")
+        @test_throws "has 3 axes" write_crs("+proj=longlat +ellps=WGS84 +vunits=m")
+        @test_throws "a CRS GDAL reads" write_crs("not a CRS")
+        @test_throws "EPSG code" write_crs(1.5)
+        @test_throws "got Vector{Int64}" write_crs([1])
+    end
+end
