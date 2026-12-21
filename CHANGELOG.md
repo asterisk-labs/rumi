@@ -4,6 +4,8 @@ Notable user-visible changes are recorded here.
 
 ## [Unreleased]
 
+## [0.37.0] - 2026-12-21
+
 ### Added
 
 - Linux arm64 wheels on PyPI, and a `librumi` archive for Linux arm64 that Rumi.jl downloads.
@@ -898,7 +900,8 @@ Notable user-visible changes are recorded here.
 - Reads use positional I/O and validate payload bounds before allocation.
 - Release wheels target Linux x86-64 and macOS arm64.
 
-[Unreleased]: https://github.com/asterisk-labs/rumi/compare/v0.36.0...HEAD
+[Unreleased]: https://github.com/asterisk-labs/rumi/compare/v0.37.0...HEAD
+[0.37.0]: https://github.com/asterisk-labs/rumi/compare/v0.36.0...v0.37.0
 [0.36.0]: https://github.com/asterisk-labs/rumi/compare/v0.35.0...v0.36.0
 [0.35.0]: https://github.com/asterisk-labs/rumi/compare/v0.34.0...v0.35.0
 [0.34.0]: https://github.com/asterisk-labs/rumi/compare/v0.33.0...v0.34.0
