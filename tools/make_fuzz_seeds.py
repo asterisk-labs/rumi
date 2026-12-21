@@ -16,6 +16,9 @@ from rumi._write import write_frames  # noqa: E402
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 UTM = (10.0, 0.0, 500000.0, 0.0, -10.0, 4600000.0)
+# A CRS with no EPSG code, which takes pyproj to write and ends the trailer.
+MODIS = (463.3127, 0.0, -20015109.354, 0.0, -463.3127, 10007554.677)
+SINUSOIDAL = "+proj=sinu +R=6371007.181 +units=m +no_defs"
 
 # Real band texts give the fuzzer lengths and multibyte UTF-8 to mutate.
 TEXTS = ["B4, Red, 664.5nm (S2A) / 665nm (S2B)", "R\u00e9flectance, 842 nm",
@@ -27,6 +30,8 @@ CASES = [
     ("image_planar",  (3, 16, 16),    8, "b (row h) (col w) -> row col (b h w)",
      {"transform": UTM, "crs": 32630}),
     ("image_chunky",  (3, 16, 16),    8, "b (row h) (col w) -> row col (h w b)", {}),
+    ("image_projjson", (2, 16, 16),   8, "b (row h) (col w) -> row col (b h w)",
+     {"transform": MODIS, "crs": SINUSOIDAL}),
     ("image_dated",   (2, 16, 16),    8, "b (row h) (col w) -> row col (b h w)",
      {"time": ["2024-08-25"]}),
     ("image_ragged",  (2, 20, 26),    8, "b (row h) (col w) -> row col (b h w)", {}),

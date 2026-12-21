@@ -297,6 +297,9 @@ jobs:
         run: |
           python -m pip install --upgrade pip cmake ninja
           python -m pip install numpy cffi pytest ruff mypy
+      - name: Install pyproj for CRSs with no EPSG code
+        if: matrix.python == '3.12'
+        run: python -m pip install pyproj
       - name: Install PyTorch for fork integration
         if: matrix.python == '3.12'
         run: >-

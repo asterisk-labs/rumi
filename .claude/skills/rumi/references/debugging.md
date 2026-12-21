@@ -40,7 +40,8 @@ other library failure raises a `rumi.RumiError` that also derives from it, and i
 | `ValueError: 1 of 16 frames have no payload, first is 0; compress every frame before writing` | missing payloads | compress every frame |
 | `ValueError: transform and a CRS must be given together` | only one of them | pass both, or neither |
 | `ValueError: a transform is six coefficients (x_res, row_rot, x_origin, col_rot, y_res, y_origin), got 5` | short transform | pass six values in `Affine` order |
-| `ValueError: crs must be an EPSG code, got 'WGS84'` | WKT, PROJ or a name | an EPSG code or an object with `to_epsg()` |
+| `ValueError: crs 'ESRI:54009' is not an EPSG code; rumi stores it as PROJJSON, which needs pyproj` | a CRS with no EPSG code, pyproj missing | install pyproj, or pass an EPSG code |
+| `ValueError: crs 'unknown' is a Compound CRS; rumi stores a 2-D geographic or projected CRS` | compound, 3-D, geocentric or engineering CRS | its 2-D horizontal part |
 | `ValueError: EPSG:99999 is not a projected or geographic CRS` | unknown or unsupported code | a projected or geographic EPSG code |
 | `OSError: could not open s3://bucket/x.rumi for writing: No such file or directory` | remote write target | write locally, then upload |
 

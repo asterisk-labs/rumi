@@ -162,7 +162,7 @@ rumi.write(path, frames, *, bands, time, transform=None, crs=None, pixel_is_poin
 | `bands` | required; one `str` per band, in band order, non-empty, unique and free of NUL (`writing.md`) |
 | `time` | required; one entry per time step: date, datetime, ISO string or `numpy.datetime64` for instants, `(start, end)` pairs for intervals (`writing.md`). ISO text is `YYYY-MM-DD`, or a date and `HH:MM[:SS[.000]]` joined by `T` or a space, with an optional `Z`, `+HH`, `+HHMM` or `+HH:MM` offset, the regex R and Julia use; `"20240825"` and `"2024-08-25T14"` raise `ValueError: ... is not an ISO date or datetime`. Every coordinate falls in the years 1 to 9999 UTC, or `ValueError: the 2nd time step falls outside the years 1 to 9999` |
 | `transform` | six affine coefficients `(x_res, row_rot, x_origin, col_rot, y_res, y_origin)`, or a nine-value affine matrix ending in `(0, 0, 1)` |
-| `crs` | EPSG code from 1 to 4294967295 as `int`, `"EPSG:32718"`, `"32718"`, or any object with `to_epsg()` (rasterio and pyproj CRS); `0` and `"EPSG:0"` raise `ValueError` |
+| `crs` | EPSG code from 1 to 4294967295 as `int`, `"EPSG:32718"`, `"32718"`, or any object with `to_epsg()` (rasterio and pyproj CRS); `0` and `"EPSG:0"` raise `ValueError`. With pyproj, anything `pyproj.CRS.from_user_input` reads; the EPSG code is kept only when it equals the CRS, otherwise it is stored as PROJJSON |
 | `pixel_is_point` | a `bool` or `numpy.bool_`; `True` anchors pixels at their centre and is recorded even without a CRS. Anything else raises `TypeError` |
 
 - `transform` and `crs` go together, or `ValueError: transform and a CRS must be given
@@ -256,7 +256,7 @@ bytes.
 | `time` | one uniform list: all `date` when every coordinate is a whole day, otherwise all UTC `datetime`; `(start, end)` tuples for intervals. A file from another writer with a coordinate outside the years 1 to 9999 raises a `RumiError` of kind `"format"`, also a `ValueError`: `the 1st time step falls outside the years 1 to 9999` | `None` |
 | `time_kind` | `"instant"` or `"interval"` | `None` |
 | `transform` | six floats, or `None` without a CRS | `None` |
-| `crs` | EPSG code or `None` | `None` |
+| `crs` | EPSG code, PROJJSON text of a CRS with no EPSG code, or `None` | `None` |
 | `pixel_is_point` | `bool` | `None` |
 
 `print(meta)` lists every field; the header appears as its size.

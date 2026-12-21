@@ -1,3 +1,4 @@
+import json
 from dataclasses import dataclass, fields
 
 import numpy as np
@@ -30,7 +31,7 @@ class Metadata:
     time: list | None
     time_kind: str | None
     transform: tuple[float, ...] | None
-    crs: int | None
+    crs: int | str | None
     pixel_is_point: bool | None
 
     def _facts(self):
@@ -73,6 +74,14 @@ def _shown(value) -> str:
         return value.name
     if isinstance(value, list):
         return _shown_axis(value)
+    if isinstance(value, str) and value.startswith("{"):
+        # The reader checks the braces, not the JSON, so a file from another
+        # writer may hold text json cannot parse.
+        try:
+            name = json.loads(value).get("name")
+        except ValueError:
+            name = None
+        return f"{name or 'unnamed'} (PROJJSON)"
     return str(value)
 
 
@@ -140,6 +149,8 @@ def _metadata(source: _Source | None, header: Header | None) -> Metadata:
                     f"librumi returned invalid time_type {result.time_type}")
 
         crs = (int(result.epsg) or None) if has_source else None
+        if crs is not None and result.crs_projjson != ffi.NULL:
+            crs = ffi.string(result.crs_projjson).decode("utf-8")
         transform = None
         if has_source and crs is not None:
             transform = tuple(float(value) for value in result.transform)
@@ -188,7 +199,8 @@ def info(source: InfoSource | None = None, *,
     the rebuilt header matches ``header``.
 
     Returns ``Metadata``. Its ``shape`` follows ``(B, Y, X)`` or
-    ``(T, B, Y, X)``, and ``tile`` is ``(height, width)``. Without ``source``,
+    ``(T, B, Y, X)``, and ``tile`` is ``(height, width)``. ``crs`` is an EPSG
+    integer, or the PROJJSON text of a CRS with no EPSG code. Without ``source``,
     the ``bands``, ``time``, ``time_kind``, ``transform``, ``crs`` and
     ``pixel_is_point`` fields are ``None``.
     """

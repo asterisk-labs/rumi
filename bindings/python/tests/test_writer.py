@@ -303,12 +303,90 @@ def test_pixel_is_point(tmp_path):
     assert geokeys(point)[1][RASTER] == 2
 
 
-def test_crs_must_be_an_epsg_code(tmp_path):
+def test_crs_is_an_epsg_code_or_a_crs(tmp_path):
     tf = make_frame()
-    for bad in ("+proj=utm +zone=18 +south", "WGS 84 / UTM zone 18S", 1.5):
-        with pytest.raises((ValueError, TypeError), match="EPSG"):
-            write_frames(tmp_path / "a.rumi", tf["compressed"], tf, **labels(tf),
-                         transform=NORTH_UP, crs=bad)
+    with pytest.raises(TypeError, match="EPSG"):
+        write_frames(tmp_path / "a.rumi", tf["compressed"], tf, **labels(tf),
+                     transform=NORTH_UP, crs=1.5)
+    pytest.importorskip("pyproj")
+    with pytest.raises(ValueError, match="not an EPSG code or a CRS pyproj reads"):
+        write_frames(tmp_path / "a.rumi", tf["compressed"], tf, **labels(tf),
+                     transform=NORTH_UP, crs="not a CRS")
+
+
+MODIS = "+proj=sinu +R=6371007.181 +units=m +no_defs"
+MODIS_TRANSFORM = (463.3127, 0.0, -20015109.354, 0.0, -463.3127, 10007554.677)
+
+
+@pytest.mark.parametrize("crs, model", [
+    ("ESRI:54009", 1),        # Mollweide, an ESRI code
+    (MODIS, 1),               # the MODIS sinusoidal grid, no code at all
+    ("OGC:CRS84", 2),         # longitude first, so not EPSG:4326
+    ("+proj=ob_tran +o_proj=longlat +o_lat_p=39.25 +o_lon_p=18 +lon_0=-162 "
+     "+R=6371229", 2),        # a rotated pole, as climate models use
+])
+def test_a_crs_with_no_epsg_code_is_stored_as_projjson(tmp_path, crs, model):
+    pyproj = pytest.importorskip("pyproj")
+    tf = make_frame()
+    path = tmp_path / "a.rumi"
+    header = rumi.write(path, tf, **labels(tf), transform=MODIS_TRANSFORM, crs=crs)
+    metadata = rumi.info(source=path)
+    assert isinstance(metadata.crs, str)
+    assert pyproj.CRS.from_user_input(metadata.crs) == pyproj.CRS.from_user_input(crs)
+    assert metadata.transform == MODIS_TRANSFORM
+    assert geokeys(path)[1][MODEL] == model
+    assert geokeys(path)[1][GEOGRAPHIC if model == 2 else PROJECTED] == 32767
+    assert "(PROJJSON)" in repr(metadata)
+
+    # The definition changes neither the header nor where any frame starts.
+    coded = tmp_path / "coded.rumi"
+    assert header == rumi.write(coded, tf, **labels(tf), transform=MODIS_TRANSFORM,
+                                crs=UTM18S)
+    assert header_bytes(tf, transform=MODIS_TRANSFORM, crs=crs) == header_bytes(tf)
+    extra = path.stat().st_size - coded.stat().st_size
+    assert extra == 2 + len(metadata.crs.encode())
+
+
+def test_a_crs_with_an_epsg_code_is_stored_as_the_code(tmp_path):
+    pyproj = pytest.importorskip("pyproj")
+    tf = make_frame()
+    a, b = tmp_path / "object.rumi", tmp_path / "int.rumi"
+    rumi.write(a, tf, **labels(tf), transform=NORTH_UP,
+               crs=pyproj.CRS.from_epsg(UTM18S))
+    rumi.write(b, tf, **labels(tf), transform=NORTH_UP, crs=UTM18S)
+    assert a.read_bytes() == b.read_bytes()
+
+
+@pytest.mark.parametrize("as_object", [False, True])
+def test_a_crs_near_an_epsg_code_keeps_its_own_datum(tmp_path, as_object):
+    """to_epsg matches this to ETRS89 / UTM 30N, which has a datum it lacks."""
+    pyproj = pytest.importorskip("pyproj")
+    crs = ("+proj=tmerc +lat_0=0 +lon_0=-3 +k=0.9996 +x_0=500000 +y_0=0 "
+           "+ellps=GRS80 +units=m +no_defs")
+    assert pyproj.CRS(crs).to_epsg() == 25830
+    tf = make_frame()
+    path = tmp_path / "a.rumi"
+    rumi.write(path, tf, **labels(tf), transform=NORTH_UP,
+               crs=pyproj.CRS(crs) if as_object else crs)
+    stored = pyproj.CRS.from_json(rumi.info(source=path).crs)
+    assert stored.equals(pyproj.CRS(crs))
+    assert not stored.equals(pyproj.CRS.from_epsg(25830))
+
+
+@pytest.mark.parametrize("crs", [
+    "ESRI:54009+EPSG:5773",                  # compound
+    "+proj=longlat +ellps=WGS84 +vunits=m",  # 3-D
+    "+proj=geocent +ellps=WGS84",            # geocentric
+    'ENGCRS["local",EDATUM["d"],CS[Cartesian,2],AXIS["x",east,'
+    'LENGTHUNIT["metre",1]],AXIS["y",north,LENGTHUNIT["metre",1]]]',
+])
+def test_only_a_2d_geographic_or_projected_crs_is_stored(tmp_path, crs):
+    pytest.importorskip("pyproj")
+    tf = make_frame()
+    with pytest.raises(ValueError, match="2-D geographic or projected"):
+        rumi.write(tmp_path / "a.rumi", tf, **labels(tf), transform=NORTH_UP,
+                   crs=crs)
+    assert not (tmp_path / "a.rumi").exists()
 
 
 def test_crs_forms_agree(tmp_path):

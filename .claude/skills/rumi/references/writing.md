@@ -197,10 +197,14 @@ rumi.write("scene.rumi", frames, bands=bands, time=time,
   six coefficients ...`.
 - `crs` is an EPSG code from 1 to 4294967295, given as an `int`, `"EPSG:4326"`, `"4326"`,
   or an object with `to_epsg()` (rasterio and pyproj CRS). Zero is refused (`crs must be
-  an EPSG code from 1 to 4294967295, got 0`). WKT, PROJ strings and names are refused
-  (`crs must be an EPSG code, got 'WGS84'`). The code must be a projected or geographic
-  CRS in the bundled EPSG table (`EPSG:99999 is not a projected or geographic CRS`);
-  compound, vertical and engineering CRSs cannot be stored.
+  an EPSG code from 1 to 4294967295, got 0`). The code must be a projected or geographic
+  CRS in the bundled EPSG table (`EPSG:99999 is not a projected or geographic CRS`).
+  Any other CRS, such as `"ESRI:54009"`, a PROJ string or WKT, goes through pyproj: one
+  with an EPSG code is stored as the code, and one without is stored as PROJJSON at the
+  end of the trailer, which leaves the header and every frame where they were. Without
+  pyproj that raises `crs 'ESRI:54009' is not an EPSG code; rumi stores it as PROJJSON,
+  which needs pyproj`. Only a 2-D geographic or projected CRS is stored; compound,
+  vertical, geocentric and engineering CRSs are refused.
 - `transform` and `crs` travel together. Without them the file records undefined
   georeferencing, and `Metadata.transform` and `Metadata.crs` are `None`.
 - `pixel_is_point=True` records PixelIsPoint; the default is PixelIsArea.

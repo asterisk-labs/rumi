@@ -593,12 +593,97 @@ def test_an_unknown_epsg_is_refused(tmp_path):
                      transform=NORTH_UP, crs=999999)
 
 
-def test_a_crs_that_no_code_names_is_refused(tmp_path):
+def test_a_crs_that_no_code_names_needs_pyproj(tmp_path, monkeypatch):
     tf = make_frame()
-    for bad in ("+proj=utm +zone=18 +south", "WGS 84 / UTM zone 18S", 1.5):
-        with pytest.raises((ValueError, TypeError), match="EPSG"):
+    with pytest.raises(TypeError, match="EPSG"):
+        write_frames(tmp_path / "a.rumi", tf["compressed"], tf, **labels(tf),
+                     transform=NORTH_UP, crs=1.5)
+    monkeypatch.setitem(sys.modules, "pyproj", None)
+    for text in ("+proj=utm +zone=18 +south", "ESRI:54009"):
+        with pytest.raises(ValueError, match="needs pyproj"):
             write_frames(tmp_path / "a.rumi", tf["compressed"], tf, **labels(tf),
-                         transform=NORTH_UP, crs=bad)
+                         transform=NORTH_UP, crs=text)
+    assert not (tmp_path / "a.rumi").exists()
+
+
+# A CRS with no EPSG code: key 32767 and PROJJSON in a version 2 trailer.
+
+# What pyproj writes for the MODIS grid and its sphere, without $schema.
+SINUSOIDAL = (b'{"type":"ProjectedCRS","name":"MODIS Sinusoidal","base_crs":'
+              b'{"type":"GeographicCRS","name":"unknown","datum":{"type":"Ge'
+              b'odeticReferenceFrame","name":"unknown","ellipsoid":{"name":"'
+              b'unknown","radius":6371007.181}},"coordinate_system":{"subtyp'
+              b'e":"ellipsoidal","axis":[{"name":"Longitude","abbreviation":'
+              b'"lon","direction":"east","unit":"degree"},{"name":"Latitude"'
+              b',"abbreviation":"lat","direction":"north","unit":"degree"}]}'
+              b'},"conversion":{"name":"unknown","method":{"name":"Sinusoida'
+              b'l"},"parameters":[{"name":"Longitude of natural origin","val'
+              b'ue":0,"unit":"degree","id":{"authority":"EPSG","code":8802}}'
+              b',{"name":"False easting","value":0,"unit":"metre","id":{"aut'
+              b'hority":"EPSG","code":8806}},{"name":"False northing","value'
+              b'":0,"unit":"metre","id":{"authority":"EPSG","code":8807}}]},'
+              b'"coordinate_system":{"subtype":"Cartesian","axis":[{"name":"'
+              b'Easting","abbreviation":"E","direction":"east","unit":"metre'
+              b'"},{"name":"Northing","abbreviation":"N","direction":"north"'
+              b',"unit":"metre"}]}}')
+SPHERE = (b'{"type":"GeographicCRS","name":"MODIS Sphere","datum":{"type'
+          b'":"GeodeticReferenceFrame","name":"unknown","ellipsoid":{"na'
+          b'me":"unknown","radius":6371007.181}},"coordinate_system":{"s'
+          b'ubtype":"ellipsoidal","axis":[{"name":"Longitude","abbreviat'
+          b'ion":"lon","direction":"east","unit":"degree"},{"name":"Lati'
+          b'tude","abbreviation":"lat","direction":"north","unit":"degre'
+          b'e"}]}}')
+USER_DEFINED = 32767
+
+
+def defined_file(path, crs=SINUSOIDAL, epsg=USER_DEFINED, model=1,
+                 version=None):
+    """Build a one-tile file whose trailer may define its CRS."""
+    tiles = [b"\x01\x02\x03\x04"]
+    entries = spec_entries(16, 16, 16, 1, tiles, epsg=epsg, model=model)
+    trailer = pack_trailer(2, [19723], crs=crs, version=version)
+    path.write_bytes(build_file(entries, tiles, trailer=trailer))
+    return path
+
+
+@pytest.mark.parametrize("model, crs", [(1, SINUSOIDAL), (2, SPHERE)])
+def test_a_crs_definition_is_read_from_the_trailer(tmp_path, model, crs):
+    metadata = rumi.info(source=defined_file(tmp_path / "a.rumi", crs=crs,
+                                             model=model))
+    assert metadata.crs == crs.decode()
+    assert metadata.transform == NORTH_UP
+
+
+def test_a_crs_definition_does_not_move_the_frames(tmp_path):
+    tiles = [b"\x01\x02\x03\x04"]
+    coded = tmp_path / "coded.rumi"
+    coded.write_bytes(build_file(spec_entries(16, 16, 16, 1, tiles), tiles,
+                                 trailer=pack_trailer(2, [19723])))
+    defined = defined_file(tmp_path / "defined.rumi")
+    assert rumi.info(source=defined).header == rumi.info(source=coded).header
+    assert defined.stat().st_size == coded.stat().st_size + 2 + len(SINUSOIDAL)
+
+
+def test_a_definition_json_cannot_parse_is_still_shown(tmp_path):
+    """The reader checks the braces only, so repr must not parse blindly."""
+    metadata = rumi.info(source=defined_file(tmp_path / "a.rumi", crs=b"{oops}"))
+    assert metadata.crs == "{oops}"
+    assert "unnamed (PROJJSON)" in repr(metadata)
+
+
+@pytest.mark.parametrize("kwargs, because", [
+    ({"crs": None}, "trailer has no CRS definition"),
+    ({"epsg": UTM18S}, "do not name the user-defined CRS"),
+    ({"crs": b""}, "CRS definition is empty"),
+    ({"crs": b'PROJCRS["MODIS Sinusoidal"]'}, "not a PROJJSON object"),
+    ({"crs": b' {"type":"ProjectedCRS"}'}, "not a PROJJSON object"),
+    ({"crs": b'{"name":"a\x00b"}'}, "NUL"),
+    ({"crs": b'{"name":"\xc0\xaf"}'}, "not valid UTF-8"),
+    ({"version": 1}, "extra bytes after the time residuals"),
+])
+def test_a_crs_definition_the_spec_forbids_is_refused(tmp_path, kwargs, because):
+    with pytest.raises(ValueError, match=because):
+        rumi.info(source=defined_file(tmp_path / "bad.rumi", **kwargs))
 
 
 # Reader validation uses files from the independent builder above.
@@ -770,7 +855,8 @@ def pack_texts(texts):
 
 
 def pack_trailer(kind, coords, texts=("band 0",), scale=86400, epoch=None,
-                 step=None, bits=None, zigzagged=None, spare=0):
+                 step=None, bits=None, zigzagged=None, spare=0, crs=None,
+                 version=None):
     """Build a canonical trailer while allowing one field to be overridden."""
     c = list(coords)
     e = c[0] if epoch is None else epoch
@@ -788,8 +874,12 @@ def pack_trailer(kind, coords, texts=("band 0",), scale=86400, epoch=None,
                 packed[(i * width + j) // 8] |= 1 << ((i * width + j) % 8)
     if spare and packed:
         packed[-1] |= spare
-    return (struct.pack("<IH", TRAILER_MAGIC, 1) + pack_texts(texts)
-            + struct.pack("<BBqqI", kind, width, e, step, scale) + bytes(packed))
+    if version is None:
+        version = 1 if crs is None else 2
+    tail = b"" if crs is None else struct.pack("<H", len(crs)) + crs
+    return (struct.pack("<IH", TRAILER_MAGIC, version) + pack_texts(texts)
+            + struct.pack("<BBqqI", kind, width, e, step, scale) + bytes(packed)
+            + tail)
 
 
 def dated_file(path, trailer, steps, **kw):

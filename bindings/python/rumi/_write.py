@@ -21,10 +21,10 @@ def _integer(value, message: str) -> int:
         raise TypeError(message) from None
 
 
-def _epsg(crs) -> int:
-    """Return an EPSG code accepted by the writer."""
+def _crs(crs) -> tuple[int, bytes | None, int]:
+    """Return the EPSG code, PROJJSON and model the writer stores for crs."""
     if isinstance(crs, (bool, np.bool_)):
-        raise TypeError("crs must be an EPSG code")
+        raise TypeError("crs must be an EPSG code or a CRS")
     code = None
     if isinstance(crs, (int, np.integer)):
         code = int(crs)
@@ -35,13 +35,48 @@ def _epsg(crs) -> int:
         if text.isascii() and text.isdigit():
             code = int(text)
     elif callable(getattr(crs, "to_epsg", None)):
-        code = crs.to_epsg()
+        # With pyproj the code must equal the object; to_epsg alone may name
+        # one with another datum.
+        try:
+            import pyproj  # noqa: F401
+        except ImportError:
+            code = crs.to_epsg()
     if code is None:
-        raise ValueError(f"crs must be an EPSG code, got {crs!r}")
+        return _projjson(crs)
     # The core reads EPSG 0 as a file without a CRS, so it cannot name one.
     if code == 0:
         raise ValueError("crs must be an EPSG code from 1 to 4294967295, got 0")
-    return c_int(int(code), "crs", "uint32_t")
+    return c_int(int(code), "crs", "uint32_t"), None, 0
+
+
+def _projjson(crs) -> tuple[int, bytes | None, int]:
+    """Store a CRS with no EPSG code as PROJJSON, which needs pyproj."""
+    if isinstance(crs, (float, np.floating)):
+        raise TypeError(f"crs must be an EPSG code or a CRS, got {crs!r}")
+    try:
+        from pyproj import CRS
+        from pyproj.exceptions import CRSError
+    except ImportError:
+        raise ValueError(
+            f"crs {crs!r} is not an EPSG code; rumi stores it as PROJJSON, "
+            f"which needs pyproj") from None
+    try:
+        parsed = CRS.from_user_input(crs)
+    except CRSError as e:
+        raise ValueError(f"crs {crs!r} is not an EPSG code or a CRS pyproj "
+                         f"reads: {e}") from None
+    # to_epsg settles for a 70% match, which can swap the datum, so a code
+    # stands in only for a CRS equal to it.
+    code = parsed.to_epsg()
+    if code is not None and parsed.equals(CRS.from_epsg(code),
+                                          ignore_axis_order=True):
+        return c_int(code, "crs", "uint32_t"), None, 0
+    if len(parsed.axis_info) != 2 or not (parsed.is_geographic
+                                          or parsed.is_projected):
+        raise ValueError(f"crs {parsed.name!r} is a {parsed.type_name}; rumi "
+                         f"stores a 2-D geographic or projected CRS")
+    model = 2 if parsed.is_geographic else 1
+    return lib.RUMI_CRS_USER_DEFINED, parsed.to_json().encode("utf-8"), model
 
 
 def _desc(tf, transform, crs, pixel_is_point):
@@ -61,7 +96,13 @@ def _desc(tf, transform, crs, pixel_is_point):
     d.frame_unit = tf.frame_unit
 
     d.transform = ffi.NULL
-    d.epsg = 0 if crs is None else _epsg(crs)
+    d.epsg = 0
+    if crs is not None:
+        d.epsg, projjson, d.crs_model = _crs(crs)
+        if projjson is not None:
+            text = ffi.new("char[]", projjson)
+            keep.append(text)
+            d.crs_projjson = text
     if transform is not None:
         values = tuple(transform)
         if len(values) not in (6, 9):
@@ -213,7 +254,12 @@ def write(path, frames, *, bands, time, transform=None, crs=None,
     ``transform`` contains six affine coefficients in rasterio order:
     ``(x_res, row_rot, x_origin, col_rot, y_res, y_origin)``. It must be given
     together with ``crs``, an EPSG integer from 1 to 4294967295, an
-    ``"EPSG:32718"`` string or an object implementing ``to_epsg()``.
+    ``"EPSG:32718"`` string or an object implementing ``to_epsg()``. With
+    pyproj installed, a code stands in for a CRS only when it is the same
+    CRS, so a near match does not change the datum. A CRS with no EPSG
+    code, such as ``"ESRI:54009"`` or the MODIS sinusoidal grid, is stored
+    as PROJJSON; that takes pyproj, and ``crs`` is then anything
+    ``pyproj.CRS.from_user_input`` accepts.
 
     ``pixel_is_point`` is a bool that records whether coordinates refer to
     pixel centres. The default records PixelIsArea, whose coordinates refer
