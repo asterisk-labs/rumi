@@ -62,6 +62,7 @@ needs.
 | Platform | Python package | GPU decode |
 |----------|----------------|------------|
 | Linux x86-64 | wheel on PyPI | NVIDIA, through CUDA |
+| Linux arm64 | wheel on PyPI | NVIDIA, through CUDA, untested |
 | macOS arm64 | wheel on PyPI | Apple GPUs, through Metal |
 | Windows x86-64 | wheel on PyPI | none, CPU decode only |
 

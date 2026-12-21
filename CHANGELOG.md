@@ -4,6 +4,10 @@ Notable user-visible changes are recorded here.
 
 ## [Unreleased]
 
+### Added
+
+- Linux arm64 wheels on PyPI, and a `librumi` archive for Linux arm64 that Rumi.jl downloads.
+
 ## [0.36.0] - 2026-12-20
 
 ### Added

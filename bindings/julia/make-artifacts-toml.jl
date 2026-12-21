@@ -11,6 +11,8 @@ const DIRECTORY = length(ARGS) >= 2 ? ARGS[2] : nothing
 const PLATFORMS = [
     (properties = ["arch = \"x86_64\"", "os = \"linux\"", "libc = \"glibc\""],
      name = "linux-x86_64"),
+    (properties = ["arch = \"aarch64\"", "os = \"linux\"", "libc = \"glibc\""],
+     name = "linux-aarch64"),
     (properties = ["arch = \"aarch64\"", "os = \"macos\""],
      name = "macos-arm64"),
     (properties = ["arch = \"x86_64\"", "os = \"windows\""],

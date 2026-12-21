@@ -90,11 +90,17 @@ jobs:
 
   # Linux targets manylinux_2_28. GPU decode ships on Linux and macOS only.
   build-lib-linux:
-    name: librumi (linux-x86_64)
+    name: librumi (linux-${{ matrix.arch }})
     needs: validate
-    runs-on: ubuntu-24.04
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
-    container: quay.io/pypa/manylinux_2_28_x86_64
+    container: quay.io/pypa/manylinux_2_28_${{ matrix.arch }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: x86_64, runner: ubuntu-24.04 }
+          - { arch: aarch64, runner: ubuntu-24.04-arm }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -140,7 +146,7 @@ jobs:
           fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: librumi-linux-x86_64
+          name: librumi-linux-${{ matrix.arch }}
           path: staged/
           if-no-files-found: error
 
@@ -221,11 +227,17 @@ jobs:
           if-no-files-found: error
 
   build-wheel-linux:
-    name: Wheel (linux-x86_64)
+    name: Wheel (linux-${{ matrix.arch }})
     needs: [validate, build-lib-linux]
-    runs-on: ubuntu-24.04
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
-    container: quay.io/pypa/manylinux_2_28_x86_64
+    container: quay.io/pypa/manylinux_2_28_${{ matrix.arch }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: x86_64, runner: ubuntu-24.04 }
+          - { arch: aarch64, runner: ubuntu-24.04-arm }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -238,7 +250,7 @@ jobs:
             openssl=3.6.4
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: librumi-linux-x86_64
+          name: librumi-linux-${{ matrix.arch }}
           path: lib-bin/
       - name: Bundle native library
         shell: bash -el {0}
@@ -277,19 +289,20 @@ jobs:
           python -m pytest bindings/python/tests -q
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: wheel-linux-x86_64
+          name: wheel-linux-${{ matrix.arch }}
           path: wheelhouse/*.whl
           if-no-files-found: error
 
   test-wheel-linux:
-    name: Wheel portability (Ubuntu, Python ${{ matrix.python }})
+    name: Wheel portability (Ubuntu ${{ matrix.arch }}, Python ${{ matrix.python }})
     needs: build-wheel-linux
-    runs-on: ubuntu-24.04
+    runs-on: ${{ matrix.arch == 'aarch64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
     timeout-minutes: 10
     # The py3-none wheel must install and read on every supported Python.
     strategy:
       fail-fast: false
       matrix:
+        arch: [x86_64, aarch64]
         python: ['3.11', '3.12', '3.13', '3.14', '3.15']
     steps:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
@@ -297,7 +310,7 @@ jobs:
           python-version: ${{ matrix.python }}
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: wheel-linux-x86_64
+          name: wheel-linux-${{ matrix.arch }}
           path: wheelhouse/
       - name: Read a remote fixture without a CA override
         run: |
@@ -545,6 +558,9 @@ jobs:
           targets = {
               'linux x86_64': lambda name: (
                   'manylinux' in name and name.endswith('x86_64.whl')
+              ),
+              'linux aarch64': lambda name: (
+                  'manylinux' in name and name.endswith('aarch64.whl')
               ),
               'macos arm64': lambda name: (
                   'macosx_11_0_arm64' in name and name.endswith('arm64.whl')

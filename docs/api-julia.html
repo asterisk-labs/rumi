@@ -83,7 +83,7 @@
 <pre data-run="skip"><code class="language-julia">using Pkg
 Pkg.Registry.add(url = "https://github.com/asterisk-labs/AsteriskRegistry")
 Pkg.add("Rumi")</code></pre>
-      <p>The package calls <code>librumi</code> directly, and compresses frames with the GeoZL inside it. It loads the library named by <code>RUMI_LIB</code>, then the one <code>make build</code> writes to <code>core/build</code> in a checkout, then the artifact a release publishes for Linux x86-64, macOS arm64 and Windows x86-64, downloaded on first use and kept in the Julia depot. Loading fails with a <code>librumi</code> built for another C API version.</p>
+      <p>The package calls <code>librumi</code> directly, and compresses frames with the GeoZL inside it. It loads the library named by <code>RUMI_LIB</code>, then the one <code>make build</code> writes to <code>core/build</code> in a checkout, then the artifact a release publishes for Linux x86-64 and arm64, macOS arm64 and Windows x86-64, downloaded on first use and kept in the Julia depot. Loading fails with a <code>librumi</code> built for another C API version.</p>
 <pre data-run="skip"><code class="language-julia">using Rumi
 
 header = Base.read("scene.header")

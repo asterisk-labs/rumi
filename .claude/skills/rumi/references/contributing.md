@@ -180,8 +180,8 @@ cmake --build core/build-asan && ctest --test-dir core/build-asan --output-on-fa
   on 3.12 for the fork tests.
 - `fuzz.yml`: path-filtered pushes and pull requests plus a nightly run.
 - `release.yml` runs on `v*` tags (a manual run builds without publishing): validate
-  metadata against the tag, build GPU-enabled `librumi` for linux-x86_64 (CUDA) and
-  macos-arm64 (Metal) and a CPU `librumi` for windows-x86_64, build, repair and test
+  metadata against the tag, build GPU-enabled `librumi` for linux-x86_64 and
+  linux-aarch64 (CUDA) and macos-arm64 (Metal) and a CPU `librumi` for windows-x86_64, build, repair and test
   wheels, read a remote fixture without a CA override on Python 3.11 to 3.15, check
   wheel tags, then create the GitHub Release and publish to PyPI.
 - Release steps: bump `VERSION`; add `## [X.Y.Z] - YYYY-MM-DD` and its compare link to
