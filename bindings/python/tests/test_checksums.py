@@ -61,6 +61,15 @@ def test_the_environment_turns_it_on(image, value):
     ) == "True"
 
 
+def test_a_value_set_after_import_turns_it_on(image):
+    # On Windows the library's C runtime copied the environment at load.
+    assert run(image, """
+        import os
+        os.environ["RUMI_VERIFY"] = "1"
+        print(rumi.get_checksum_verification())
+    """, RUMI_VERIFY="") == "True"
+
+
 @pytest.mark.parametrize("value", ["0", "false", "off", "no"])
 def test_the_environment_turns_it_off(image, value):
     assert run(

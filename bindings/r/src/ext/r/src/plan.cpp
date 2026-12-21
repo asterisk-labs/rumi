@@ -36,8 +36,9 @@ struct ChecksumSetting {
 
 ChecksumSetting env_checksum_verification() noexcept
 {
-    const char* s = std::getenv("RUMI_VERIFY");
-    if (!s || !*s) return {false, true};
+    const std::string value = environment("RUMI_VERIFY");
+    const char* s = value.c_str();
+    if (!*s) return {false, true};
     if (std::strcmp(s, "1") == 0 || std::strcmp(s, "true") == 0
         || std::strcmp(s, "on") == 0 || std::strcmp(s, "yes") == 0) {
         return {true, true};

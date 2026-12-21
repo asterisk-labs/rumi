@@ -62,6 +62,14 @@ def test_the_environment_seeds_the_count(image):
                RUMI_NUM_THREADS="3") == "3"
 
 
+def test_a_value_set_after_import_seeds_the_count(image):
+    # On Windows the library's C runtime copied the environment at load.
+    assert run(image, """
+        os.environ["RUMI_NUM_THREADS"] = "3"
+        print(rumi.get_num_threads())
+    """, RUMI_NUM_THREADS="") == "3"
+
+
 def test_an_invalid_environment_is_an_error(image):
     assert run(image, """
         try:

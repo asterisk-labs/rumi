@@ -50,6 +50,11 @@ RUMI_PRINTF_LIKE(1, 2)
 
 [[nodiscard]] std::string ordinal(std::uint64_t n);
 
+// An environment variable, or empty when it is unset or cannot be copied.
+// Windows reads the process environment, which every C runtime in the process
+// writes, so a value Python or R sets after this library loads is seen.
+[[nodiscard]] std::string environment(const char* name) noexcept;
+
 // Keep the status beside the message so the C boundary never infers it from
 // message text.
 struct Error {

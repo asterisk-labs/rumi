@@ -12,6 +12,11 @@ Notable user-visible changes are recorded here.
 
 - Rumi now builds with Karu 0.6.3.
 
+### Fixed
+
+- On Windows, successive reads reuse their connections, as on Linux and macOS.
+- On Windows, a variable set after rumi loads, such as through `os.environ` or `Sys.setenv`, is read.
+
 ## [0.36.0] - 2026-12-20
 
 ### Added

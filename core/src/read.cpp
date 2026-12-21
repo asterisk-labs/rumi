@@ -42,8 +42,9 @@ struct ThreadSetting {
 
 ThreadSetting env_threads() noexcept
 {
-    const char* s = std::getenv("RUMI_NUM_THREADS");
-    if (!s || !*s) return {1, true};
+    const std::string value = environment("RUMI_NUM_THREADS");
+    const char* s = value.c_str();
+    if (!*s) return {1, true};
     if (std::strcmp(s, "ALL_CPUS") == 0) {
         const unsigned n = std::thread::hardware_concurrency();
         if (n == 0) return {1, true};
@@ -539,7 +540,7 @@ karu_status submit_requests(karu_client* client,
         requests.begin(), requests.end(), [](const karu_req& request) {
             return karu_locator_is_remote(request.locator) != 0;
         });
-    if (local && !std::getenv("KARU_COALESCE_LIMIT"))
+    if (local && environment("KARU_COALESCE_LIMIT").empty())
         options.coalesce_limit = LOCAL_COALESCE_LIMIT;
     return karu_client_submit_with(client, requests.data(), requests.size(),
                                    &options, batch);

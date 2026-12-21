@@ -1,21 +1,56 @@
 #include "rumi/rumi.hpp"
 
 #include <algorithm>
+#include <cstdlib>
 #include <cstring>
+#include <mutex>
 #include <new>
 #include <string>
 #include <string_view>
 #include <utility>
 
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#endif
+
 namespace rumi {
 namespace {
 
-// Each calling thread reuses its own connection pool. A configuration change
-// is noticed when the next TransportSession asks for the client. On Windows a
-// client must die before its DLL is unloaded: its worker threads cannot be
-// joined safely from the loader lock.
+// Each calling thread reuses its own connection pool, except on Windows. A
+// configuration change is noticed when the next TransportSession asks for the
+// client.
 #ifndef _WIN32
 thread_local std::shared_ptr<karu_client> cached_transport_client;
+#else
+// Windows runs thread_local destructors under the loader lock, where a
+// client's worker threads cannot be joined. So the process shares one client
+// that is never freed, and the module is pinned so that it is never unloaded
+// under the client's threads. ExitProcess stops those threads first.
+struct ProcessClient {
+    std::mutex mutex;
+    std::shared_ptr<karu_client> client;
+};
+
+ProcessClient& process_client() noexcept
+{
+    alignas(ProcessClient) static unsigned char storage[sizeof(ProcessClient)];
+    static ProcessClient* const shared = ::new (storage) ProcessClient;
+    return *shared;
+}
+
+void pin_module() noexcept
+{
+    HMODULE module = nullptr;
+    GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS
+                           | GET_MODULE_HANDLE_EX_FLAG_PIN,
+                       reinterpret_cast<LPCWSTR>(&pin_module), &module);
+}
 #endif
 
 std::unexpected<std::string>
@@ -47,22 +82,28 @@ karu_client* TransportSession::client() noexcept
     status_ = karu_config_create(&config);
     if (status_ != KARU_OK) return nullptr;
 
-#ifndef _WIN32
-    if (cached_transport_client) {
+    // Declared before the lock, so a replaced client is freed after unlocking.
+    std::shared_ptr<karu_client> replaced;
+#ifdef _WIN32
+    ProcessClient& shared = process_client();
+    const std::lock_guard lock(shared.mutex);
+    std::shared_ptr<karu_client>& cached = shared.client;
+#else
+    std::shared_ptr<karu_client>& cached = cached_transport_client;
+#endif
+    if (cached) {
         int matches = 0;
-        status_ = karu_client_matches_config(cached_transport_client.get(),
-                                             config, &matches);
+        status_ = karu_client_matches_config(cached.get(), config, &matches);
         if (status_ != KARU_OK) {
             karu_config_free(config);
             return nullptr;
         }
         if (matches) {
-            client_ = cached_transport_client;
+            client_ = cached;
             karu_config_free(config);
             return client_.get();
         }
     }
-#endif
 
     karu_client* created = nullptr;
     status_ = karu_client_create(config, &created);
@@ -76,10 +117,39 @@ karu_client* TransportSession::client() noexcept
         status_ = KARU_ERR_NOMEM;
         return nullptr;
     }
-#ifndef _WIN32
-    cached_transport_client = client_;
+#ifdef _WIN32
+    pin_module();
 #endif
+    replaced = std::exchange(cached, client_);
     return client_.get();
+}
+
+
+std::string environment(const char* name) noexcept
+{
+    try {
+#ifdef _WIN32
+        // The C runtime's copy of the environment is taken at load.
+        std::string value;
+        DWORD size = GetEnvironmentVariableA(name, nullptr, 0);
+        // The value can grow between the two calls, so ask until it fits.
+        while (size > 0) {
+            value.resize(size);
+            const DWORD written = GetEnvironmentVariableA(name, value.data(), size);
+            if (written < size) {
+                value.resize(written);
+                break;
+            }
+            size = written;
+        }
+        return value;
+#else
+        const char* value = std::getenv(name);
+        return value ? std::string(value) : std::string();
+#endif
+    } catch (const std::bad_alloc&) {
+        return {};
+    }
 }
 
 
