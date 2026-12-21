@@ -4,10 +4,14 @@
     <img src="img/rumi-banner-light.svg" alt="rumi" width="614">
   </picture>
   <p>
-    <a href="https://github.com/asterisk-labs/rumi/actions/workflows/ci.yml"><img src="https://github.com/asterisk-labs/rumi/actions/workflows/ci.yml/badge.svg" alt="CI"/></a>
-    <a href="https://pypi.org/project/rumi-eo/"><img src="https://img.shields.io/pypi/v/rumi-eo?color=2b8a3e&style=flat-square" alt="PyPI"/></a>
-    <img src="https://img.shields.io/badge/platform-Linux%20%7C%20macOS-0078D6?style=flat-square" alt="Linux and macOS"/>
-    <a href="#license"><img src="https://img.shields.io/badge/license-BSD--3--Clause-2b8a3e?style=flat-square" alt="BSD 3-Clause license"/></a>
+    <a href="LICENSE"><img src="https://img.shields.io/badge/license-BSD--3--Clause-2b8a3e?style=flat-square" alt="License BSD-3-Clause"/></a>
+    <a href="https://github.com/asterisk-labs/rumi/actions/workflows/ci.yml"><img src="https://github.com/asterisk-labs/rumi/actions/workflows/ci.yml/badge.svg?event=push" alt="CI"/></a>
+    <a href="https://pypi.org/project/rumi-eo"><img src="https://img.shields.io/pypi/v/rumi-eo?label=python&logo=python&logoColor=white&color=3776AB&style=flat-square" alt="Python"/></a>
+    <a href="https://asterisk-labs.r-universe.dev/rumi"><img src="https://asterisk-labs.r-universe.dev/badges/rumi" alt="R-universe"/></a>
+    <a href="bindings/julia/README.md"><img src="https://img.shields.io/badge/julia-Rumi.jl-9558B2?logo=julia&logoColor=white&style=flat-square" alt="Julia"/></a>
+    <a href="https://www.npmjs.com/package/@asterisk-labs/rumi"><img src="https://img.shields.io/npm/v/%40asterisk-labs%2Frumi?label=npm&logo=npm&style=flat-square" alt="npm"/></a>
+    <a href="https://github.com/asterisk-labs/rumi/actions/workflows/release.yml"><img src="https://img.shields.io/badge/platform-Linux%20%7C%20macOS%20%7C%20Windows-0078D6?style=flat-square" alt="Linux, macOS and Windows"/></a>
+    <a href="https://github.com/asterisk-labs/geozl"><img src="https://img.shields.io/badge/built%20on-GeoZL-6f42c1?style=flat-square" alt="Built on GeoZL"/></a>
   </p>
   <p><i>rumi is the Quechua word for stone.</i></p>
 </div>
