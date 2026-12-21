@@ -25,9 +25,28 @@ def frames(data: np.ndarray) -> rumi.FrameTable:
 
 
 UTM = (10.0, 0.0, 500000.0, 0.0, -10.0, 8000000.0)
-# A CRS with no EPSG code, stored as PROJJSON; writing it takes pyproj.
+# A CRS with no EPSG code: the PROJJSON pyproj writes for the MODIS grid,
+# given as text so the fixtures need no pyproj.
 MODIS = (463.3127, 0.0, -20015109.354, 0.0, -463.3127, 10007554.677)
-SINUSOIDAL = "+proj=sinu +R=6371007.181 +units=m +no_defs"
+SINUSOIDAL = (
+    '{"$schema":"https://proj.org/schemas/v0.7/projjson.schema.json",'
+    '"type":"ProjectedCRS","name":"unknown","base_crs":{"type":"Geogr'
+    'aphicCRS","name":"unknown","datum":{"type":"GeodeticReferenceFra'
+    'me","name":"unknown","ellipsoid":{"name":"unknown","radius":6371'
+    '007.181}},"coordinate_system":{"subtype":"ellipsoidal","axis":[{'
+    '"name":"Longitude","abbreviation":"lon","direction":"east","unit'
+    '":"degree"},{"name":"Latitude","abbreviation":"lat","direction":'
+    '"north","unit":"degree"}]}},"conversion":{"name":"unknown","meth'
+    'od":{"name":"Sinusoidal"},"parameters":[{"name":"Longitude of '
+    'natural origin","value":0,"unit":"degree","id":{"authority":"EPS'
+    'G","code":8802}},{"name":"False easting","value":0,"unit":"metre'
+    '","id":{"authority":"EPSG","code":8806}},{"name":"False northing'
+    '","value":0,"unit":"metre","id":{"authority":"EPSG","code":8807}'
+    '}]},"coordinate_system":{"subtype":"Cartesian","axis":[{"name":"'
+    'Easting","abbreviation":"E","direction":"east","unit":"metre"},{'
+    '"name":"Northing","abbreviation":"N","direction":"north","unit":'
+    '"metre"}]}}'
+)
 
 
 def write(directory: Path, name: str, table: rumi.FrameTable,
