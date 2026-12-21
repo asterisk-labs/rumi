@@ -9,6 +9,8 @@ Notable user-visible changes are recorded here.
 - A CRS with no EPSG code is stored as PROJJSON in the trailer (spec 1.1.0).
 - R writes any CRS through the optional sf package.
 - Julia writes any CRS through the optional ArchGDAL package.
+- Python, R and Julia store an EPSG code missing from rumi's table as PROJJSON.
+- `rumi_epsg_model` gives the model rumi stores for an EPSG code.
 
 ### Changed
 

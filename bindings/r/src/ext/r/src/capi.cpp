@@ -1827,3 +1827,8 @@ rumi_geokeys(uint32_t epsg, int pixel_is_point,
         return RUMI_OK;
     });
 }
+
+extern "C" uint16_t rumi_epsg_model(uint32_t epsg)
+{
+    return rumi::epsg_model_type(epsg);
+}

@@ -721,6 +721,8 @@ end
     @test_throws "NUL" write_crs(SPHERE * "\0")
     @test_throws "EPSG code" write_crs(1.5)
     @test_throws "EPSG code" write_crs(true)
+    # EPSG:4001 is deprecated, so rumi's table lacks it in every release.
+    @test_throws "EPSG:4001 is not a projected" write_crs(4001)
 end
 
 # ArchGDAL is a test dependency, but a bare runtests.jl run may lack it.
@@ -746,6 +748,12 @@ HAS_ARCHGDAL && @eval using ArchGDAL
         @test write_crs(ArchGDAL.importEPSG(32631)).crs == 32631
         @test write_crs(ArchGDAL.toWKT(ArchGDAL.importEPSG(32631))).crs == 32631
         @test write_crs(SPHERE).crs == SPHERE
+        # A code rumi's table lacks is stored as PROJJSON.
+        for crs in (4001, "EPSG:4001", ArchGDAL.importEPSG(4001))
+            stored = write_crs(crs).crs
+            @test stored isa String
+            @test occursin("\"code\":4001", stored)
+        end
         @test_throws "of type CompoundCRS" write_crs("EPSG:4326+5773")
         @test_throws "of type GeodeticCRS" write_crs("+proj=geocent +ellps=WGS84")
         @test_throws "has 3 axes" write_crs("+proj=longlat +ellps=WGS84 +vunits=m")

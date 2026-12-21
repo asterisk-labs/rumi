@@ -453,18 +453,28 @@ rumi_get_checksum_verification <- function() {
 }
 
 .has_sf <- function() requireNamespace("sf", quietly = TRUE)
+.epsg_model <- function(code) .rumi_call(rumi_r_epsg_model, code)
 
 # The EPSG code, and the PROJJSON of a CRS with no EPSG code.
 .crs <- function(crs) {
+  code <- NULL
   if (is.character(crs) && length(crs) == 1L && !is.na(crs)) {
     text <- sub("^EPSG:", "", trimws(crs), ignore.case = TRUE)
-    if (grepl("^[0-9]+$", text))
-      return(list(epsg = .epsg(as.numeric(text))))
-    # PROJJSON text goes in as given; the core checks it.
-    if (startsWith(crs, "{"))
+    if (grepl("^[0-9]+$", text)) {
+      code <- .epsg(as.numeric(text))
+    } else if (startsWith(crs, "{")) {
+      # PROJJSON text goes in as given; the core checks it.
       return(list(epsg = 32767, projjson = enc2utf8(crs)))
+    }
   } else if (is.numeric(crs) || is.logical(crs)) {
-    return(list(epsg = .epsg(crs)))
+    code <- .epsg(crs)
+  }
+  if (!is.null(code)) {
+    # A code rumi's EPSG table lacks, newer than the table or deprecated, goes
+    # in as PROJJSON when sf can write it; otherwise the core refuses it.
+    if (.epsg_model(code) != 0L || !.has_sf())
+      return(list(epsg = code))
+    crs <- code
   }
   if (!.has_sf())
     stop("`crs` is not an EPSG code; rumi stores it as PROJJSON, which needs ",
@@ -472,10 +482,11 @@ rumi_get_checksum_verification <- function() {
   parsed <- tryCatch(sf::st_crs(crs), error = function(e) NULL)
   if (is.null(parsed) || is.na(parsed))
     stop("`crs` is not an EPSG code or a CRS sf reads", call. = FALSE)
-  # sf gives a code only when the CRS carries one; use it when it names the
-  # same CRS.
+  # sf gives a code only when the CRS carries one; use it when rumi's table
+  # has it and it names the same CRS.
   code <- parsed$epsg
-  if (is.numeric(code) && length(code) == 1L && !is.na(code)) {
+  if (is.numeric(code) && length(code) == 1L && !is.na(code) &&
+      code >= 1 && code <= 4294967295 && .epsg_model(code) != 0L) {
     same <- tryCatch(parsed == sf::st_crs(code), error = function(e) FALSE,
                      warning = function(w) FALSE)
     if (isTRUE(same))

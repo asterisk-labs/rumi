@@ -48,20 +48,34 @@ end
 struct _GDAL end
 function _crs_definition end
 
+# The model rumi stores for an EPSG code, or 0 for a code its table lacks.
+_epsg_model(code) = ccall(_sym(:rumi_epsg_model), UInt16, (UInt32,), code)
+
 # The EPSG code, and the PROJJSON of a CRS with no EPSG code.
 function _crs(crs)
-    crs isa Real && return _epsg(crs isa Integer && !(crs isa Bool) ? crs : nothing), nothing
-    if crs isa AbstractString
+    code = nothing
+    if crs isa Real
+        code = _epsg(crs isa Integer && !(crs isa Bool) ? crs : nothing)
+    elseif crs isa AbstractString
         m = match(r"^(?:[Ee][Pp][Ss][Gg]:)?([0-9]+)$", strip(crs))
-        m === nothing || return _epsg(tryparse(Int, m.captures[1])), nothing
-        # PROJJSON text goes in as given; the core checks it.
-        if startswith(crs, "{")
+        if m !== nothing
+            code = _epsg(tryparse(Int, m.captures[1]))
+        elseif startswith(crs, "{")
+            # PROJJSON text goes in as given; the core checks it.
             '\0' in crs && throw(ArgumentError(
                 "crs contains a NUL character, which a C string cannot carry"))
             return RUMI_CRS_USER_DEFINED, String(crs)
         end
     end
-    Base.get_extension(@__MODULE__, :RumiArchGDALExt) === nothing && throw(ArgumentError(
+    gdal = Base.get_extension(@__MODULE__, :RumiArchGDALExt) !== nothing
+    if code !== nothing
+        # A code rumi's EPSG table lacks, newer than the table or deprecated,
+        # goes in as PROJJSON when ArchGDAL can write it; otherwise the core
+        # refuses it.
+        (_epsg_model(code) != 0 || !gdal) && return code, nothing
+        crs = "EPSG:$code"
+    end
+    gdal || throw(ArgumentError(
         "crs $(repr(crs)) is not an EPSG code; rumi stores it as PROJJSON, " *
         "which needs ArchGDAL: run `using ArchGDAL` first"))
     return Base.invokelatest(_crs_definition, _GDAL(), crs)

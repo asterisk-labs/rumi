@@ -125,8 +125,11 @@ test_that("crs takes EPSG codes past R's integer range and sf objects", {
                transform = c(10, 0, 739760, 0, -10, 5087560), crs = crs)
   }
   # The core judges codes above R's integer range, so they reach it intact.
-  expect_error(write(4294967295), "EPSG:4294967295 is not a projected")
-  expect_error(write("EPSG:2147483648"), "EPSG:2147483648 is not a projected")
+  local({
+    local_mocked_bindings(.has_sf = function() FALSE, .package = "rumi")
+    expect_error(write(4294967295), "EPSG:4294967295 is not a projected")
+    expect_error(write("EPSG:2147483648"), "EPSG:2147483648 is not a projected")
+  })
   for (crs in list(0, "EPSG:0", 4294967296, -1, 1.5, TRUE, NA, c(1, 2)))
     expect_error(write(crs), "must be an EPSG code")
   expect_equal(rumi_info(path, write("32631"))$crs, 32631)
@@ -168,6 +171,20 @@ test_that("any other CRS needs sf", {
   local_mocked_bindings(.has_sf = function() FALSE, .package = "rumi")
   expect_error(write_crs("ESRI:54009"), "needs the sf package")
   expect_error(write_crs(structure(list(), class = "crs")), "needs the sf package")
+  expect_error(write_crs(4001), "EPSG:4001 is not a projected")
+})
+
+test_that("sf writes an EPSG code rumi's table lacks as PROJJSON", {
+  skip_if_not_installed("sf")
+  # EPSG:4001 is deprecated, so rumi's table lacks it in every release.
+  for (crs in list(4001, "EPSG:4001", sf::st_crs(4001))) {
+    stored <- write_crs(crs)$crs
+    expect_type(stored, "character")
+    expect_true(sf::st_crs(stored) == sf::st_crs(4001))
+  }
+  # sf may also warn, depending on its GDAL.
+  suppressWarnings(
+    expect_error(write_crs(999999), "not an EPSG code or a CRS sf reads"))
 })
 
 test_that("sf turns a CRS with no EPSG code into PROJJSON", {

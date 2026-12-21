@@ -928,6 +928,13 @@ SEXP rumi_r_get_checksum_verification(void) {
   return Rf_ScalarLogical(on != 0);
 }
 
+SEXP rumi_r_epsg_model(SEXP epsg_s) {
+  const double code = Rf_asReal(epsg_s);
+  if (!(code >= 0 && code <= 4294967295.0))
+    bad("`crs` must be an EPSG code from 1 to 4294967295");
+  return Rf_ScalarInteger(rumi_epsg_model((uint32_t)code));
+}
+
 SEXP rumi_r_geozl_pack(SEXP x, SEXP dtype_s, SEXP nodata_s);
 SEXP rumi_r_dtype_sizes(void);
 SEXP rumi_r_geozl_graph(SEXP bytes, SEXP method_s, SEXP width_s, SEXP planes_s,
@@ -945,6 +952,7 @@ static const R_CallMethodDef calls[] = {
     {"rumi_r_frames", (DL_FUNC)&rumi_r_frames, 4},
     {"rumi_r_frame_start", (DL_FUNC)&rumi_r_frame_start, 3},
     {"rumi_r_write", (DL_FUNC)&rumi_r_write, 11},
+    {"rumi_r_epsg_model", (DL_FUNC)&rumi_r_epsg_model, 1},
     {"rumi_r_set_num_threads", (DL_FUNC)&rumi_r_set_num_threads, 1},
     {"rumi_r_get_num_threads", (DL_FUNC)&rumi_r_get_num_threads, 0},
     {"rumi_r_set_checksum_verification",

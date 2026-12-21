@@ -159,6 +159,7 @@ rumi_status rumi_geokeys(uint32_t epsg, int pixel_is_point,
                          unsigned char** out_dir, size_t* out_dir_size,
                          unsigned char** out_dbl, size_t* out_dbl_size,
                          unsigned char** out_ascii, size_t* out_ascii_size);
+uint16_t rumi_epsg_model(uint32_t epsg);
 """
 
 _PUBLIC_TYPES = r"""
@@ -326,7 +327,7 @@ def test_cdef_public_types_match_the_header():
 
 def test_public_c_api_matches_the_recorded_signatures(c_declarations):
     baseline = _declarations(_PUBLIC_API)
-    assert len(baseline) == 53
+    assert len(baseline) == 54
     drift = []
     for name, signature in baseline.items():
         current = c_declarations.get(name)

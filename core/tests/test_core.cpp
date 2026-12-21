@@ -312,6 +312,14 @@ void test_geokeys()
                     &ascii, &ascii_n), RUMI_ERR_INVALID);
     OK(untouched == nullptr);
     EQ(untouched_n, std::size_t(7));
+
+    CASE("the C API gives the model of a code rumi's table has")
+    EQ(rumi_epsg_model(32718), 1);
+    EQ(rumi_epsg_model(4326), 2);
+    EQ(rumi_epsg_model(0), 0);
+    EQ(rumi_epsg_model(4978), 0);    // geocentric
+    EQ(rumi_epsg_model(4001), 0);    // deprecated
+    EQ(rumi_epsg_model(999999), 0);
 }
 
 void test_parse_blob()

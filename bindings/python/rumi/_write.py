@@ -46,7 +46,16 @@ def _crs(crs) -> tuple[int, bytes | None]:
     # The core reads EPSG 0 as a file without a CRS, so it cannot name one.
     if code == 0:
         raise ValueError("crs must be an EPSG code from 1 to 4294967295, got 0")
-    return c_int(int(code), "crs", "uint32_t"), None
+    code = c_int(int(code), "crs", "uint32_t")
+    # A code rumi's EPSG table lacks, newer than the table or deprecated, goes
+    # in as PROJJSON when pyproj can write it; otherwise the core refuses it.
+    if not lib.rumi_epsg_model(code):
+        try:
+            import pyproj  # noqa: F401
+        except ImportError:
+            return code, None
+        return _projjson(code)
+    return code, None
 
 
 def _projjson(crs) -> tuple[int, bytes | None]:
@@ -72,10 +81,10 @@ def _projjson(crs) -> tuple[int, bytes | None]:
         raise ValueError(f"crs {crs!r} is not an EPSG code or a CRS pyproj "
                          f"reads: {e}") from None
     # to_epsg settles for a 70% match, which can swap the datum, so a code
-    # stands in only for a CRS equal to it.
+    # stands in only for a CRS equal to it, and only if rumi's table has it.
     code = parsed.to_epsg()
-    if code is not None and parsed.equals(CRS.from_epsg(code),
-                                          ignore_axis_order=True):
+    if (code is not None and lib.rumi_epsg_model(code)
+            and parsed.equals(CRS.from_epsg(code), ignore_axis_order=True)):
         return c_int(code, "crs", "uint32_t"), None
     # The core takes the model from the PROJJSON and refuses what is not a
     # 2-D geographic or projected CRS.

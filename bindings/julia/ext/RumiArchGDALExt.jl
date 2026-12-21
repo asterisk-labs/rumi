@@ -19,11 +19,13 @@ function _with_options(f, options::Vector{String})
     return GC.@preserve options list f(reinterpret(Ptr{Cstring}, pointer(list)))
 end
 
-# The EPSG code of a CRS that carries one and is the same CRS as the code.
+# The EPSG code of a CRS that carries one, is in rumi's table and is the same
+# CRS as the code.
 function _epsg(sr)
     GDAL.osrgetauthorityname(sr, C_NULL) == "EPSG" || return nothing
     code = tryparse(Int, something(GDAL.osrgetauthoritycode(sr, C_NULL), ""))
-    code === nothing && return nothing
+    code !== nothing && 0 < code <= typemax(UInt32) || return nothing
+    Rumi._epsg_model(code) == 0 && return nothing
     coded = try
         AG.importEPSG(code)
     catch

@@ -197,8 +197,9 @@ rumi.write("scene.rumi", frames, bands=bands, time=time,
   six coefficients ...`.
 - `crs` is an EPSG code from 1 to 4294967295, given as an `int`, `"EPSG:4326"`, `"4326"`,
   or an object with `to_epsg()` (rasterio and pyproj CRS). Zero is refused (`crs must be
-  an EPSG code from 1 to 4294967295, got 0`). The code must be a projected or geographic
-  CRS in the bundled EPSG table (`EPSG:99999 is not a projected or geographic CRS`).
+  an EPSG code from 1 to 4294967295, got 0`). A code missing from the bundled EPSG table,
+  newer than it or deprecated, is stored as PROJJSON through pyproj; without pyproj it
+  raises `EPSG:4001 is not a projected or geographic CRS`.
   Any other CRS, such as `"ESRI:54009"`, a PROJ string or WKT, goes through pyproj: one
   with an EPSG code is stored as the code, and one without is stored as PROJJSON at the
   end of the trailer, which leaves the header and every frame where they were. Without

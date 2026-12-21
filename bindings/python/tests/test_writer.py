@@ -2,6 +2,7 @@
 
 import hashlib
 import struct
+import sys
 
 import numpy as np
 import pytest
@@ -347,6 +348,20 @@ def test_a_crs_with_no_epsg_code_is_stored_as_projjson(tmp_path, crs, model):
     assert extra == 2 + len(metadata.crs.encode())
 
 
+# EPSG:4001 is deprecated, so rumi's table lacks it in every release.
+@pytest.mark.parametrize("crs", [4001, "EPSG:4001", "epsg:4001"])
+def test_an_epsg_code_rumi_lacks_is_stored_as_projjson(tmp_path, crs):
+    pyproj = pytest.importorskip("pyproj")
+    tf = make_frame()
+    path = tmp_path / "a.rumi"
+    for given in (crs, pyproj.CRS.from_user_input(crs)):
+        rumi.write(path, tf, **labels(tf), transform=MODIS_TRANSFORM, crs=given)
+        metadata = rumi.info(source=path)
+        assert pyproj.CRS.from_user_input(metadata.crs) == pyproj.CRS.from_epsg(4001)
+        assert geokeys(path)[1][MODEL] == 2
+        assert geokeys(path)[1][GEOGRAPHIC] == 32767
+
+
 def test_a_crs_with_an_epsg_code_is_stored_as_the_code(tmp_path):
     pyproj = pytest.importorskip("pyproj")
     tf = make_frame()
@@ -429,9 +444,19 @@ def test_a_numpy_bool_is_a_bool(tmp_path):
     assert geokeys(path)[1][RASTER] == 2
 
 
-def test_unknown_epsg_is_refused(tmp_path):
+@pytest.mark.parametrize("code", [999999, 4001])
+def test_a_code_rumi_lacks_is_refused_without_pyproj(tmp_path, monkeypatch, code):
+    monkeypatch.setitem(sys.modules, "pyproj", None)
     tf = make_frame()
-    with pytest.raises(ValueError, match="not a projected or geographic"):
+    with pytest.raises(ValueError, match=f"EPSG:{code} is not a projected or geographic"):
+        write_frames(tmp_path / "a.rumi", tf["compressed"], tf, **labels(tf),
+                     transform=NORTH_UP, crs=code)
+
+
+def test_a_code_no_registry_has_is_refused(tmp_path):
+    pytest.importorskip("pyproj")
+    tf = make_frame()
+    with pytest.raises(ValueError, match="crs 999999 is not an EPSG code or a CRS pyproj"):
         write_frames(tmp_path / "a.rumi", tf["compressed"], tf, **labels(tf),
                      transform=NORTH_UP, crs=999999)
 

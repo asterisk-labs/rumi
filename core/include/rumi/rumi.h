@@ -686,6 +686,11 @@ rumi_geokeys(uint32_t        epsg,
              unsigned char** out_dbl,   size_t* out_dbl_size,
              unsigned char** out_ascii, size_t* out_ascii_size);
 
+// The GeoTIFF model rumi stores for an EPSG code: 1 projected, 2 geographic,
+// or 0 for a code its EPSG table lacks. The table holds the current 2-D
+// geographic and projected codes of the EPSG release it was built from.
+RUMI_API uint16_t rumi_epsg_model(uint32_t epsg);
+
 
 #ifdef __cplusplus
 }

@@ -338,6 +338,9 @@ rumi_write_base_offset(const rumi_write_desc* desc, uint64_t* out);
 rumi_status
 rumi_frame_start(uint32_t samples_per_pixel, uint64_t frame_count,
                  uint64_t* out);
+
+uint16_t
+rumi_epsg_model(uint32_t epsg);
 """
 
 

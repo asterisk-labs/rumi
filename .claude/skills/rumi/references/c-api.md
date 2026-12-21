@@ -201,7 +201,7 @@ first frame at byte 500
 | GPU reads | `rumi_gpu_available`, `rumi_gpu_create`, `rumi_gpu_destroy`, `rumi_gpu_synchronize`, `rumi_gpu_current_device`, `rumi_read_gpu`, `rumi_read_many_gpu`, `rumi_read_gpu_dlpack`, `rumi_read_many_gpu_dlpack`, `rumi_dlpack_wait` (`decode_backend` is `RUMI_GPU_DECODE_AUTO` or `RUMI_GPU_DECODE_CPU`) |
 | Python capsule support | `rumi_dlpack_capsule_api`, `rumi_dlpack_capsule_destructor` |
 | Compression | `rumi_geozl_graph_open`, `rumi_geozl_compress`, `rumi_geozl_graph_error` (the normalized recipe or `NULL`), `rumi_geozl_graph_close` (the linked GeoZL; error `NULL`, `"0.5"`, `"1%"` or a full recipe; nodata one sample or `NULL`) |
-| Writing | `rumi_write`, `rumi_write_base_offset`, `rumi_frame_start`, `rumi_geokeys` |
+| Writing | `rumi_write`, `rumi_write_base_offset`, `rumi_frame_start`, `rumi_geokeys`, `rumi_epsg_model` |
 
 `rumi_read_many` takes an array of `rumi_read_item { source, spec, y_off, x_off }` plus
 one shared `y_size` and `x_size`. Its default pattern keeps `n`, and a custom pattern
@@ -232,7 +232,8 @@ and binding do not share the same C interface. The unstable API and SONAME remai
   (1 interval, 2 instant) with `time_count` or `2 * time_count` POSIX seconds.
   A CRS with no EPSG code sets `epsg` to `RUMI_CRS_USER_DEFINED` and `crs_projjson` to
   its PROJJSON; the core takes the model from it. `rumi_write` requires all three;
-  `rumi_write_base_offset` does not need them.
+  `rumi_write_base_offset` does not need them. `rumi_epsg_model` returns 0 for a code
+  rumi's table lacks; store such a CRS as PROJJSON.
 - Pass `frame_count` payload pointers and sizes in frame-index order. `rumi_frame_locate`
   gives each frame's position and decoded `dims`; `perm` maps a cut ordered as
   (held band, held time, h, w) to those dims.
