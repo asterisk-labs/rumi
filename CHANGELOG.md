@@ -4,6 +4,8 @@ Notable user-visible changes are recorded here.
 
 ## [Unreleased]
 
+## [0.36.0] - 2026-12-20
+
 ### Added
 
 - A CRS with no EPSG code is stored as PROJJSON in the trailer (spec 1.1.0).
@@ -883,7 +885,8 @@ Notable user-visible changes are recorded here.
 - Reads use positional I/O and validate payload bounds before allocation.
 - Release wheels target Linux x86-64 and macOS arm64.
 
-[Unreleased]: https://github.com/asterisk-labs/rumi/compare/v0.35.0...HEAD
+[Unreleased]: https://github.com/asterisk-labs/rumi/compare/v0.36.0...HEAD
+[0.36.0]: https://github.com/asterisk-labs/rumi/compare/v0.35.0...v0.36.0
 [0.35.0]: https://github.com/asterisk-labs/rumi/compare/v0.34.0...v0.35.0
 [0.34.0]: https://github.com/asterisk-labs/rumi/compare/v0.33.0...v0.34.0
 [0.33.0]: https://github.com/asterisk-labs/rumi/compare/v0.32.1...v0.33.0
