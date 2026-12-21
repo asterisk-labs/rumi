@@ -105,6 +105,16 @@ if (file.exists(path) && file.exists(header_path)) {
     expect_false(info$pixel_is_point)
   })
 
+  test_that("a CRS with no EPSG code reads as PROJJSON", {
+    defined <- rumi_info(testthat::test_path("fixtures", "binding-projjson.rumi"))
+    expect_type(defined$crs, "character")
+    expect_match(defined$crs, "\"radius\":6371007.181", fixed = TRUE)
+    expect_equal(defined$transform,
+                 c(463.3127, 0, -20015109.354, 0, -463.3127, 10007554.677))
+    expect_match(paste(capture.output(print(defined)), collapse = "\n"),
+                 "CRS: PROJJSON", fixed = TRUE)
+  })
+
   test_that("info reads a source, a header or both", {
     header <- readBin(header_path, "raw", file.info(header_path)$size)
     alone <- rumi_info(header = header)

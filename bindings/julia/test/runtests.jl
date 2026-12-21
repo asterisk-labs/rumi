@@ -268,6 +268,15 @@ end
     @test_throws "header must be" Rumi.info(; header="bytes")
 end
 
+@testset "a CRS with no EPSG code" begin
+    defined = Rumi.info(joinpath(@__DIR__, "fixtures", "binding-projjson.rumi"))
+    @test defined.crs isa String
+    @test startswith(defined.crs, "{") && endswith(defined.crs, "}")
+    @test occursin("\"radius\":6371007.181", defined.crs)
+    @test defined.transform == (463.3127, 0.0, -20015109.354, 0.0, -463.3127,
+                                10007554.677)
+end
+
 @testset "errors" begin
     @test RumiError(:io, "gone").kind === :io
     @test RumiError("broken") == RumiError(:internal, "broken")

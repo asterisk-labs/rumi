@@ -24,7 +24,14 @@ def frames(data: np.ndarray) -> rumi.FrameTable:
     return table
 
 
-def write(directory: Path, name: str, table: rumi.FrameTable) -> None:
+UTM = (10.0, 0.0, 500000.0, 0.0, -10.0, 8000000.0)
+# A CRS with no EPSG code, stored as PROJJSON; writing it takes pyproj.
+MODIS = (463.3127, 0.0, -20015109.354, 0.0, -463.3127, 10007554.677)
+SINUSOIDAL = "+proj=sinu +R=6371007.181 +units=m +no_defs"
+
+
+def write(directory: Path, name: str, table: rumi.FrameTable,
+          transform: tuple = UTM, crs: object = 32618) -> None:
     path = directory / f"{name}.rumi"
     header = rumi.write(
         path,
@@ -34,8 +41,8 @@ def write(directory: Path, name: str, table: rumi.FrameTable) -> None:
             datetime(2026, 1, 1, tzinfo=UTC),
             datetime(2026, 1, 6, tzinfo=UTC),
         ],
-        transform=(10.0, 0.0, 500000.0, 0.0, -10.0, 8000000.0),
-        crs=32618,
+        transform=transform,
+        crs=crs,
     )
     (directory / f"{name}.header").write_bytes(header)
     print(path)
@@ -92,6 +99,7 @@ def main() -> None:
         directory.mkdir(parents=True, exist_ok=True)
         write(directory, "binding", integer)
         write(directory, "binding-f64", floating)
+        write(directory, "binding-projjson", integer, MODIS, SINUSOIDAL)
         for name, frame in expected.items():
             (directory / f"geozl-{name}.frame").write_bytes(frame)
 
