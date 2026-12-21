@@ -531,7 +531,9 @@ print.rumi_metadata <- function(x, ...) {
   cat("  frame layout:", x$frame_layout, "\n")
   if (!is.null(x$bands))
     cat("  bands:", paste(x$bands, collapse = ", "), "\n")
-  if (!is.null(x$crs))
+  if (is.character(x$crs))
+    cat("  CRS: PROJJSON\n")
+  else if (!is.null(x$crs))
     cat("  CRS: EPSG:", format(x$crs, scientific = FALSE), "\n", sep = "")
   if (length(x$time)) {
     first <- if (is.matrix(x$time)) {

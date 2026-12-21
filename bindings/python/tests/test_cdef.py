@@ -185,6 +185,7 @@ typedef struct {
     int has_source; double transform[6]; uint32_t epsg;
     int pixel_is_point; char** band_texts; size_t band_text_count;
     uint8_t time_type; int64_t* time; size_t time_coords;
+    char* crs_projjson;
 } rumi_metadata;
 typedef struct {
     int64_t shape[5]; int ndim; int64_t stride[5]; int native;
@@ -200,6 +201,7 @@ typedef struct {
     uint32_t epsg; int pixel_is_point; uint8_t frame_unit;
     const char* const* band_texts; uint64_t band_text_count;
     uint8_t time_type; const int64_t* time; uint64_t time_coords;
+    const char* crs_projjson; uint16_t crs_model;
 } rumi_write_desc;
 """
 
@@ -361,6 +363,14 @@ def test_device_codes_match_the_public_header():
                       header, re.MULTILINE)
     assert cuda and int(cuda[1]) == lib.RUMI_DEVICE_CUDA == 2
     assert metal and int(metal[1]) == lib.RUMI_DEVICE_METAL == 8
+
+
+def test_the_user_defined_crs_value_matches_the_public_header():
+    from rumi._ffi import lib
+
+    value = re.search(r"^#define RUMI_CRS_USER_DEFINED\s+(\d+)$",
+                      _HEADER.read_text(), re.MULTILINE)
+    assert value and int(value[1]) == lib.RUMI_CRS_USER_DEFINED == 32767
 
 
 def test_binding_refuses_a_library_from_another_api():

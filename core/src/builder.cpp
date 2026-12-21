@@ -486,21 +486,24 @@ try {
                        (unsigned long long)want_key,
                        (unsigned long long)crs_key);
         }
-        if (epsg < 1024 || epsg > 32766) {
-            return bad("EPSG code %llu is outside the 1024 to 32766 rumi accepts",
-                       (unsigned long long)epsg);
-        }
-        const std::uint16_t kind =
-            epsg_model_type(static_cast<std::uint32_t>(epsg));
-        if (kind == 0) {
-            return bad("EPSG code %llu is not in the registry",
-                       (unsigned long long)epsg);
-        }
-        if (kind != model) {
-            return bad("EPSG %llu is %s but GTModelType says %s",
-                       (unsigned long long)epsg,
-                       kind == 2 ? "geographic" : "projected",
-                       model == 2 ? "geographic" : "projected");
+        // A user-defined CRS is checked against the trailer once it is read.
+        if (epsg != CRS_USER_DEFINED) {
+            if (epsg < 1024 || epsg > 32766) {
+                return bad("EPSG code %llu is outside the 1024 to 32766 rumi "
+                           "accepts", (unsigned long long)epsg);
+            }
+            const std::uint16_t kind =
+                epsg_model_type(static_cast<std::uint32_t>(epsg));
+            if (kind == 0) {
+                return bad("EPSG code %llu is not in the registry",
+                           (unsigned long long)epsg);
+            }
+            if (kind != model) {
+                return bad("EPSG %llu is %s but GTModelType says %s",
+                           (unsigned long long)epsg,
+                           kind == 2 ? "geographic" : "projected",
+                           model == 2 ? "geographic" : "projected");
+            }
         }
     } else {
         return bad("GTModelType is %llu, rumi allows 0, 1 or 2",
@@ -651,6 +654,16 @@ try {
     auto decoded = decode_trailer(tail, static_cast<std::uint16_t>(spp),
                                   time_count);
     if (!decoded) return fail(RUMI_ERR_FORMAT, std::move(decoded.error()));
+    // GeoKey 32767 and a CRS definition come together or not at all.
+    const bool user_defined = epsg == CRS_USER_DEFINED;
+    if (user_defined && decoded->crs.empty()) {
+        return bad("the GeoKeys name a CRS the trailer defines, but the trailer "
+                   "has no CRS definition");
+    }
+    if (!user_defined && !decoded->crs.empty()) {
+        return bad("the trailer has a CRS definition, but the GeoKeys do not "
+                   "name the user-defined CRS 32767");
+    }
 
     BlobHeader bh{};
     bh.image_width       = static_cast<std::uint32_t>(iw);

@@ -125,7 +125,9 @@ function _metadata(source::Ptr{Cvoid}, header::Union{Nothing,Vector{UInt8}})
             times, kind = _time_values(value)
             if value.epsg != 0
                 transform = NTuple{6,Float64}(value.transform)
-                crs = Int(value.epsg)
+                # A CRS with no EPSG code comes back as its PROJJSON text.
+                crs = value.crs_projjson == C_NULL ? Int(value.epsg) :
+                      unsafe_string(value.crs_projjson)
             end
             pixel_is_point = value.pixel_is_point != 0
         end

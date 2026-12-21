@@ -52,6 +52,29 @@ void put16(std::vector<std::byte>& out, std::uint16_t v)
     std::memcpy(out.data() + at, &v, 2);
 }
 
+// The fixed directory stores keys in ascending ID order. The value is inline,
+// so companion parameter payloads remain empty.
+GeoKeys directory(std::uint16_t model, std::uint16_t crs_key,
+                  std::uint16_t value, bool pixel_is_point)
+{
+    const std::uint16_t keys[][4] = {
+        {GT_MODEL_TYPE,  0, 1, model},
+        {GT_RASTER_TYPE, 0, 1, pixel_is_point ? RASTER_POINT : RASTER_AREA},
+        {crs_key, 0, 1, value},
+    };
+    constexpr std::size_t n = sizeof(keys) / sizeof(keys[0]);
+
+    GeoKeys out;
+    out.directory.reserve((4 + 4 * n) * 2);
+    put16(out.directory, 1);  // KeyDirectoryVersion
+    put16(out.directory, 1);  // KeyRevision
+    put16(out.directory, 0);  // MinorRevision
+    put16(out.directory, static_cast<std::uint16_t>(n));
+    for (const auto& k : keys)
+        for (std::uint16_t v : k) put16(out.directory, v);
+    return out;
+}
+
 }  // namespace
 
 
@@ -78,29 +101,26 @@ try {
         model   = geographic ? MODEL_GEOGRAPHIC : MODEL_PROJECTED;
         crs_key = geographic ? GEOGRAPHIC_TYPE  : PROJECTED_TYPE;
     }
-
-    // The fixed directory stores keys in ascending ID order.
-    const std::uint16_t keys[][4] = {
-        {GT_MODEL_TYPE,  0, 1, model},
-        {GT_RASTER_TYPE, 0, 1, pixel_is_point ? RASTER_POINT : RASTER_AREA},
-        {crs_key, 0, 1, static_cast<std::uint16_t>(epsg)},
-    };
-    constexpr std::size_t n = sizeof(keys) / sizeof(keys[0]);
-
-    GeoKeys out;
-    out.directory.reserve((4 + 4 * n) * 2);
-    put16(out.directory, 1);  // KeyDirectoryVersion
-    put16(out.directory, 1);  // KeyRevision
-    put16(out.directory, 0);  // MinorRevision
-    put16(out.directory, static_cast<std::uint16_t>(n));
-    for (const auto& k : keys)
-        for (std::uint16_t v : k) put16(out.directory, v);
-
-    // The EPSG code is inline, so companion parameter payloads remain empty.
-    return out;
+    return directory(model, crs_key, static_cast<std::uint16_t>(epsg),
+                     pixel_is_point);
 }
 catch (const std::exception& e) {
     return errf("build_geokeys: %s", e.what());
+}
+
+std::expected<GeoKeys, std::string>
+build_user_geokeys(std::uint16_t model, bool pixel_is_point) noexcept
+try {
+    if (model != MODEL_PROJECTED && model != MODEL_GEOGRAPHIC) {
+        return errf("crs_model is %u; a CRS the trailer defines is projected "
+                    "(1) or geographic (2)", unsigned(model));
+    }
+    const std::uint16_t crs_key =
+        model == MODEL_GEOGRAPHIC ? GEOGRAPHIC_TYPE : PROJECTED_TYPE;
+    return directory(model, crs_key, CRS_USER_DEFINED, pixel_is_point);
+}
+catch (const std::exception& e) {
+    return errf("build_user_geokeys: %s", e.what());
 }
 
 }  // namespace rumi

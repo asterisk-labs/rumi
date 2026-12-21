@@ -4,8 +4,13 @@ Notable user-visible changes are recorded here.
 
 ## [Unreleased]
 
+### Added
+
+- A CRS with no EPSG code is stored as PROJJSON in the trailer (spec 1.1.0).
+
 ### Changed
 
+- The C structs gain `crs_projjson` and `crs_model`; C callers recompile.
 - Rumi now builds with GeoZL 0.37.0.
 
 ## [0.35.0] - 2026-12-20

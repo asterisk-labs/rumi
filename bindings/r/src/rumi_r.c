@@ -178,7 +178,14 @@ static SEXP metadata_to_r(rumi_metadata *metadata) {
       SEXP transform = PROTECT(Rf_allocVector(REALSXP, 6));
       memcpy(REAL(transform), metadata->transform, 6 * sizeof(double));
       SET_VECTOR_ELT(out, 11, transform);
-      SET_VECTOR_ELT(out, 12, Rf_ScalarReal(metadata->epsg));
+      if (metadata->crs_projjson != NULL) {
+        // A CRS with no EPSG code comes back as its PROJJSON text.
+        SEXP text = PROTECT(Rf_mkCharCE(metadata->crs_projjson, CE_UTF8));
+        SET_VECTOR_ELT(out, 12, Rf_ScalarString(text));
+        UNPROTECT(1);
+      } else {
+        SET_VECTOR_ELT(out, 12, Rf_ScalarReal(metadata->epsg));
+      }
       UNPROTECT(1);
     }
     SET_VECTOR_ELT(out, 13, Rf_ScalarLogical(metadata->pixel_is_point != 0));

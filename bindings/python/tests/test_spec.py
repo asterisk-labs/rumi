@@ -223,7 +223,8 @@ def test_band_texts_do_not_move_the_frames(tmp_path):
 
 @pytest.mark.parametrize("part, at, value, because", [
     ("head", 0, b"TAIM", "no trailer"),                 # magic
-    ("head", 4, struct.pack("<H", 2), "version"),       # version
+    ("head", 4, struct.pack("<H", 3), "version"),       # version
+    ("head", 4, struct.pack("<H", 2), "CRS definition"),  # version 2, no CRS
     ("text", 0, b"\xff", "not valid UTF-8"),            # first byte of band 0
     ("text", 0, b"\x00", "NUL"),
     ("text", 8, b"band 0", "same text"),                # band 1 repeats band 0

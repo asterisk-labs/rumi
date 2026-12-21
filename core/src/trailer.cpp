@@ -217,6 +217,27 @@ check_bands(const std::vector<std::string>& texts, std::uint16_t bands)
     return {};
 }
 
+// A CRS definition is PROJJSON. Checking for a JSON object with nothing around
+// it catches WKT, PROJ strings and authority codes without parsing JSON.
+std::expected<void, std::string>
+check_crs(std::string_view text)
+{
+    if (text.empty()) return err("the CRS definition is empty");
+    if (text.size() > MAX_CRS_TEXT_BYTES) {
+        return errf("the CRS definition is %zu bytes, past the %zu a trailer "
+                    "stores", text.size(), MAX_CRS_TEXT_BYTES);
+    }
+    if (text.find('\0') != std::string_view::npos) {
+        return err("the CRS definition contains a NUL byte");
+    }
+    if (!valid_utf8(text)) return err("the CRS definition is not valid UTF-8");
+    if (text.front() != '{' || text.back() != '}') {
+        return err("the CRS definition is not a PROJJSON object: it must start "
+                   "with '{' and end with '}'");
+    }
+    return {};
+}
+
 }  // namespace
 
 std::expected<TimeAxis, std::string>
@@ -257,6 +278,12 @@ encode_trailer(const Trailer& trailer, std::uint16_t bands,
     if (auto ok = check_bands(trailer.bands, bands); !ok) {
         return std::unexpected(ok.error());
     }
+    const bool has_crs = !trailer.crs.empty();
+    if (has_crs) {
+        if (auto ok = check_crs(trailer.crs); !ok) {
+            return std::unexpected(ok.error());
+        }
+    }
 
     const TimeAxis& axis = trailer.time;
     if (auto ok = check_type(axis.type); !ok) return std::unexpected(ok.error());
@@ -293,13 +320,17 @@ encode_trailer(const Trailer& trailer, std::uint16_t bands,
     std::size_t size = sizeof(TrailerHead) + sizeof(TimeFields)
                      + (packed->size() * bits + 7) / 8;
     for (const std::string& text : trailer.bands) size += 2 + text.size();
+    if (has_crs) size += 2 + trailer.crs.size();
     if (size > MAX_TRAILER_BYTES) {
         return errf("the trailer would be %zu bytes, past the %zu a reader "
                     "accepts", size, MAX_TRAILER_BYTES);
     }
 
     std::vector<std::byte> out(size, std::byte{0});
-    const TrailerHead head{TRAILER_MAGIC, TRAILER_VERSION};
+    // Version 1 whenever it suffices, so readers of version 1 keep reading
+    // every file whose CRS has an EPSG code.
+    const TrailerHead head{TRAILER_MAGIC,
+                           has_crs ? TRAILER_VERSION_CRS : TRAILER_VERSION};
     std::memcpy(out.data(), &head, sizeof head);
     std::size_t at = sizeof head;
     for (const std::string& text : trailer.bands) {
@@ -320,6 +351,14 @@ encode_trailer(const Trailer& trailer, std::uint16_t bands,
             }
         }
     }
+    at += (packed->size() * bits + 7) / 8;
+
+    if (has_crs) {
+        const auto n = static_cast<std::uint16_t>(trailer.crs.size());
+        std::memcpy(out.data() + at, &n, sizeof n);
+        std::memcpy(out.data() + at + sizeof n, trailer.crs.data(),
+                    trailer.crs.size());
+    }
     return out;
 }
 
@@ -334,9 +373,9 @@ decode_trailer(std::span<const std::byte> bytes, std::uint16_t bands,
     }
     std::memcpy(&head, bytes.data(), sizeof head);
     if (head.magic != TRAILER_MAGIC) return err("no trailer here");
-    if (head.version != TRAILER_VERSION) {
-        return errf("trailer version %u, this reader implements %u",
-                    head.version, TRAILER_VERSION);
+    if (head.version != TRAILER_VERSION && head.version != TRAILER_VERSION_CRS) {
+        return errf("trailer version %u, this reader implements %u and %u",
+                    head.version, TRAILER_VERSION, TRAILER_VERSION_CRS);
     }
     if (time_count == 0) return err("time_count must be at least 1");
 
@@ -385,12 +424,32 @@ decode_trailer(std::span<const std::byte> bytes, std::uint16_t bands,
         return errf("the time residuals need %zu bytes, the trailer has %zu",
                     need, have);
     }
-    if (have > need) {
-        return errf("the trailer has %zu extra byte%s after the time residuals; "
-                    "a file ends with its trailer", have - need,
-                    have - need == 1 ? "" : "s");
-    }
     const std::byte* packed = bytes.data() + at;
+    at += need;
+
+    const char* last = "time residuals";
+    if (head.version == TRAILER_VERSION_CRS) {
+        std::uint16_t n = 0;
+        if (bytes.size() - at < sizeof n) {
+            return err("the trailer ends before the length of its CRS definition");
+        }
+        std::memcpy(&n, bytes.data() + at, sizeof n);
+        at += sizeof n;
+        if (bytes.size() - at < n) {
+            return err("the CRS definition runs past the end of the trailer");
+        }
+        out.crs.assign(reinterpret_cast<const char*>(bytes.data() + at), n);
+        at += n;
+        if (auto ok = check_crs(out.crs); !ok) {
+            return std::unexpected(ok.error());
+        }
+        last = "CRS definition";
+    }
+    if (bytes.size() > at) {
+        const std::size_t extra = bytes.size() - at;
+        return errf("the trailer has %zu extra byte%s after the %s; a file ends "
+                    "with its trailer", extra, extra == 1 ? "" : "s", last);
+    }
 
     TimeAxis axis;
     axis.type  = tf.time_type;

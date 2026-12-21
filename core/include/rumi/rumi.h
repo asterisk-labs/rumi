@@ -310,10 +310,15 @@ typedef struct { uint64_t offset; uint64_t length; } rumi_range;
 
 RUMI_API void rumi_source_free(rumi_source* src);
 
-// Unified metadata returned by rumi_info. blob, band_texts and time are owned
-// by this value and released together with rumi_metadata_free. has_source is
-// non-zero when georeferencing, band texts and time were read from a source;
-// an external header alone does not contain them.
+// The epsg value of a CRS with no EPSG code, which the file defines in PROJJSON.
+// It is GeoTIFF's user-defined value.
+#define RUMI_CRS_USER_DEFINED 32767
+
+// Unified metadata returned by rumi_info. blob, band_texts, time and
+// crs_projjson are owned by this value and released together with
+// rumi_metadata_free. has_source is non-zero when georeferencing, band texts
+// and time were read from a source; an external header alone does not contain
+// them.
 typedef struct {
     rumi_header   fields;
     unsigned char* blob;
@@ -328,6 +333,8 @@ typedef struct {
     uint8_t        time_type;
     int64_t*       time;
     size_t         time_coords;
+    // NUL-terminated PROJJSON when epsg is RUMI_CRS_USER_DEFINED, else NULL.
+    char*          crs_projjson;
 } rumi_metadata;
 
 // Inspect a source, parse an external header, or do both. When both are given,
@@ -608,7 +615,8 @@ RUMI_API void rumi_geozl_graph_close(rumi_geozl_graph* graph);
 // Description of one file to write. transform contains six affine coefficients
 // in the order (x_res, row_rotation, x_origin, column_rotation, y_res,
 // y_origin). transform and epsg must be given together; use NULL and 0 for no
-// CRS.
+// CRS. A CRS with no EPSG code sets epsg to RUMI_CRS_USER_DEFINED and gives
+// crs_projjson and crs_model.
 typedef struct {
     uint32_t      image_width;
     uint32_t      image_length;
@@ -632,6 +640,12 @@ typedef struct {
     uint8_t        time_type;
     const int64_t* time;
     uint64_t       time_coords;
+    // A CRS with no EPSG code as NUL-terminated UTF-8 PROJJSON, and its model:
+    // 1 projected or 2 geographic. NULL and 0 otherwise. The writer checks the
+    // UTF-8, the size and the outer braces, not the JSON: without PROJ it
+    // cannot tell PROJJSON apart, so the caller passes what PROJ wrote.
+    const char*    crs_projjson;
+    uint16_t       crs_model;
 } rumi_write_desc;
 
 // Write compressed frames in frame-index order and return the external header.
@@ -649,7 +663,7 @@ rumi_write(const char*                 path,
            size_t*                     out_size);
 
 // Validate the layout and return the first frame offset without writing.
-// Band texts and time coordinates are not accessed.
+// Band texts, time coordinates and crs_projjson are not accessed.
 RUMI_API rumi_status
 rumi_write_base_offset(const rumi_write_desc* desc, uint64_t* out);
 

@@ -46,6 +46,7 @@ struct _Metadata
     time_type::UInt8
     time::Ptr{Int64}
     time_coords::Csize_t
+    crs_projjson::Ptr{UInt8}
 end
 
 struct _ReadItem
@@ -58,9 +59,9 @@ end
 """
     Metadata
 
-What [`info`](@ref) returns. A header inspected without its source leaves
-`bands`, `time`, `time_kind`, `transform`, `crs` and `pixel_is_point` as
-`nothing`.
+What [`info`](@ref) returns. `crs` is an EPSG code, or the PROJJSON text of a
+CRS with no EPSG code. A header inspected without its source leaves `bands`,
+`time`, `time_kind`, `transform`, `crs` and `pixel_is_point` as `nothing`.
 """
 struct Metadata
     header::Vector{UInt8}
@@ -75,7 +76,7 @@ struct Metadata
     time::Union{Nothing,Vector}
     time_kind::Union{Nothing,Symbol}
     transform::Union{Nothing,NTuple{6,Float64}}
-    crs::Union{Nothing,Int}
+    crs::Union{Nothing,Int,String}
     pixel_is_point::Union{Nothing,Bool}
 end
 

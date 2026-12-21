@@ -590,6 +590,7 @@ extern "C" void rumi_metadata_free(rumi_metadata* metadata)
     std::free(metadata->blob);
     std::free(metadata->band_texts);
     std::free(metadata->time);
+    std::free(metadata->crs_projjson);
     // A cleared value is safe to inspect or release again.
     std::memset(metadata, 0, sizeof(*metadata));
 }
@@ -700,12 +701,24 @@ rumi_info(rumi_source* source,
             }
         }
 
+        std::unique_ptr<void, FreeDeleter> crs;
+        if (source && !trailer.crs.empty()) {
+            crs.reset(std::malloc(trailer.crs.size() + 1));
+            if (!crs) {
+                set_error("allocation failed");
+                return RUMI_ERR_OOM;
+            }
+            std::memcpy(crs.get(), trailer.crs.data(), trailer.crs.size());
+            static_cast<char*>(crs.get())[trailer.crs.size()] = '\0';
+        }
+
         result.blob = static_cast<unsigned char*>(blob.release());
         result.blob_size = canonical.size();
         result.band_texts = static_cast<char**>(texts.release());
         result.band_text_count = source ? trailer.bands.size() : 0;
         result.time = static_cast<std::int64_t*>(times.release());
         result.time_coords = source ? axis.coords.size() : 0;
+        result.crs_projjson = static_cast<char*>(crs.release());
         *out = result;
         return RUMI_OK;
     });
@@ -1586,6 +1599,7 @@ rumi::WriteDesc write_layout(const rumi_write_desc& desc)
     d.transform         = desc.transform;
     d.epsg              = desc.epsg;
     d.pixel_is_point    = desc.pixel_is_point != 0;
+    d.crs_model         = desc.crs_model;
     d.frame_unit        = desc.frame_unit;
     return d;
 }
@@ -1630,6 +1644,18 @@ to_write_desc(const rumi_write_desc& desc)
     d.trailer.bands.reserve(lengths.size());
     for (std::size_t b = 0; b < lengths.size(); ++b) {
         d.trailer.bands.emplace_back(desc.band_texts[b], lengths[b]);
+    }
+    // The scan stops one byte past the limit, so an unterminated text is not
+    // read further than that.
+    if (const char* crs = desc.crs_projjson) {
+        std::size_t size = 0;
+        while (size <= rumi::MAX_CRS_TEXT_BYTES && crs[size]) ++size;
+        if (size > rumi::MAX_CRS_TEXT_BYTES) {
+            return rumi::errf("crs_projjson exceeds the %zu bytes a trailer "
+                              "stores", rumi::MAX_CRS_TEXT_BYTES);
+        }
+        if (size == 0) return rumi::err("crs_projjson is empty");
+        d.trailer.crs.assign(crs, size);
     }
     // The same holds for the time coordinates.
     if (desc.time_type != rumi::TIME_INTERVAL

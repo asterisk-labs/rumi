@@ -148,6 +148,7 @@ typedef struct {
     uint8_t        time_type;
     int64_t*       time;
     size_t         time_coords;
+    char*          crs_projjson;
 } rumi_metadata;
 
 rumi_status
@@ -196,6 +197,7 @@ rumi_read(rumi_source* src, const rumi_spec* spec,
 
 typedef struct rumi_gpu rumi_gpu;
 
+#define RUMI_CRS_USER_DEFINED 32767
 #define RUMI_DEVICE_CUDA 2
 #define RUMI_DEVICE_METAL 8
 #define RUMI_GPU_DECODE_AUTO 0
@@ -321,6 +323,8 @@ typedef struct {
     uint8_t        time_type;
     const int64_t* time;
     uint64_t       time_coords;
+    const char*    crs_projjson;
+    uint16_t       crs_model;
 } rumi_write_desc;
 
 rumi_status

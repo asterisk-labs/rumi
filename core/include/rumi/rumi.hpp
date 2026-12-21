@@ -338,13 +338,16 @@ unit_from_name(std::string_view name, std::uint16_t bands, std::uint32_t times);
 // Every file ends with a trailer: one text per band, then the time axis. It
 // follows the frames so that its size never moves one.
 
-// TRAILER_MAGIC is ASCII "TAIL" on the wire.
-inline constexpr std::uint32_t TRAILER_MAGIC   = 0x4C494154;
-inline constexpr std::uint16_t TRAILER_VERSION = 1;
-inline constexpr std::int64_t  TIME_DAY        = 86400;
+// TRAILER_MAGIC is ASCII "TAIL" on the wire. Version 2 adds a CRS definition
+// after the time residuals and is written only when there is one.
+inline constexpr std::uint32_t TRAILER_MAGIC       = 0x4C494154;
+inline constexpr std::uint16_t TRAILER_VERSION     = 1;
+inline constexpr std::uint16_t TRAILER_VERSION_CRS = 2;
+inline constexpr std::int64_t  TIME_DAY            = 86400;
 
-// A band text is stored after its uint16 byte length.
+// A band text and a CRS definition are each stored after a uint16 byte length.
 inline constexpr std::size_t   MAX_BAND_TEXT_BYTES = 0xFFFF;
+inline constexpr std::size_t   MAX_CRS_TEXT_BYTES  = 0xFFFF;
 
 enum TimeType : std::uint8_t {
     TIME_INTERVAL = 1,
@@ -379,10 +382,12 @@ struct TimeAxis {
     std::vector<std::int64_t> coords;
 };
 
-// Decoded trailer. bands holds one UTF-8 text per band, in band order.
+// Decoded trailer. bands holds one UTF-8 text per band, in band order. crs
+// holds the PROJJSON of a CRS with no EPSG code, and is empty otherwise.
 struct Trailer {
     std::vector<std::string> bands;
     TimeAxis                 time;
+    std::string              crs{};
 };
 
 // Convert POSIX seconds to a time axis with the canonical storage scale.
@@ -959,7 +964,8 @@ read_many_gpu(GpuDecoder& gpu,
 // Georeferencing parsed while indexing a file.
 struct FileGeo {
     double        transform[6]{};   // x_res, row_rot, x_origin, col_rot, y_res, y_origin
-    std::uint32_t epsg{};           // 0 when the file records no CRS
+    std::uint32_t epsg{};           // 0 without a CRS, CRS_USER_DEFINED for one
+                                    // the trailer defines
     bool          pixel_is_point{};
 };
 
@@ -994,6 +1000,10 @@ inline constexpr std::uint16_t GT_RASTER_TYPE  = 1025;
 inline constexpr std::uint16_t GEOGRAPHIC_TYPE = 2048;
 inline constexpr std::uint16_t PROJECTED_TYPE  = 3072;
 
+// GeoTIFF's user-defined value. In the CRS key it names a CRS that the
+// trailer defines.
+inline constexpr std::uint16_t CRS_USER_DEFINED = 32767;
+
 inline constexpr std::uint16_t MODEL_UNDEFINED  = 0;
 inline constexpr std::uint16_t MODEL_PROJECTED  = 1;
 inline constexpr std::uint16_t MODEL_GEOGRAPHIC = 2;
@@ -1011,6 +1021,11 @@ struct GeoKeys {
 [[nodiscard]] std::expected<GeoKeys, std::string>
 build_geokeys(std::uint32_t epsg, bool pixel_is_point) noexcept;
 
+// Encodes CRS_USER_DEFINED under model 1 (projected) or 2 (geographic), for a
+// CRS that the trailer defines.
+[[nodiscard]] std::expected<GeoKeys, std::string>
+build_user_geokeys(std::uint16_t model, bool pixel_is_point) noexcept;
+
 // Return the required GTModelTypeGeoKey value for an EPSG code: 1 projected,
 // 2 geographic, or 0 when unknown.
 [[nodiscard]] std::uint16_t epsg_model_type(std::uint32_t epsg) noexcept;
@@ -1019,7 +1034,9 @@ build_geokeys(std::uint32_t epsg, bool pixel_is_point) noexcept;
 // Writing.
 
 // Description of one file to write. transform contains six affine coefficients;
-// undefined georeferencing uses a null transform and EPSG 0.
+// undefined georeferencing uses a null transform and EPSG 0. A CRS with no EPSG
+// code uses CRS_USER_DEFINED, its PROJJSON in trailer.crs and its model in
+// crs_model.
 struct WriteDesc {
     std::uint32_t   image_width{};
     std::uint32_t   image_length{};
@@ -1030,8 +1047,9 @@ struct WriteDesc {
     const double*   transform{};
     std::uint32_t   epsg{};
     bool            pixel_is_point{};
+    std::uint16_t   crs_model{};
     std::uint8_t    frame_unit{};
-    // Band texts and time axis written after the frames.
+    // Band texts, time axis and CRS definition written after the frames.
     Trailer         trailer{};
 };
 

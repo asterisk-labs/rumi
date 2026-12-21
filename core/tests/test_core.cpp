@@ -2552,6 +2552,296 @@ void test_geozl_c_api()
     OK(none == nullptr);
 }
 
+// PROJJSON for the MODIS sinusoidal grid, as pyproj writes it, cut down.
+// What pyproj writes for the MODIS grid, without $schema.
+constexpr const char* SINUSOIDAL =
+    R"({"type":"ProjectedCRS","name":"MODIS Sinusoidal","base_crs":{"type":"G)"
+    R"(eographicCRS","name":"unknown","datum":{"type":"GeodeticReferenceFrame)"
+    R"(","name":"unknown","ellipsoid":{"name":"unknown","radius":6371007.181})"
+    R"(},"coordinate_system":{"subtype":"ellipsoidal","axis":[{"name":"Longit)"
+    R"(ude","abbreviation":"lon","direction":"east","unit":"degree"},{"name":)"
+    R"("Latitude","abbreviation":"lat","direction":"north","unit":"degree"}]})"
+    R"(},"conversion":{"name":"unknown","method":{"name":"Sinusoidal"},"param)"
+    R"(eters":[{"name":"Longitude of natural origin","value":0,"unit":"degree)"
+    R"(","id":{"authority":"EPSG","code":8802}},{"name":"False easting","valu)"
+    R"(e":0,"unit":"metre","id":{"authority":"EPSG","code":8806}},{"name":"Fa)"
+    R"(lse northing","value":0,"unit":"metre","id":{"authority":"EPSG","code")"
+    R"(:8807}}]},"coordinate_system":{"subtype":"Cartesian","axis":[{"name":")"
+    R"(Easting","abbreviation":"E","direction":"east","unit":"metre"},{"name")"
+    R"(:"Northing","abbreviation":"N","direction":"north","unit":"metre"}]}})";
+
+void test_trailer_crs()
+{
+    using rumi::TimeAxis;
+    using rumi::Trailer;
+    const TimeAxis one_day{rumi::TIME_INSTANT, 86400, {19723}};
+    auto says = [](const std::string& error, const char* what) {
+        return error.find(what) != std::string::npos;
+    };
+
+    CASE("a CRS definition makes version 2, which is version 1 plus the text")
+    auto v1 = rumi::encode_trailer(Trailer{{"red"}, one_day, ""}, 1, 1);
+    auto v2 = rumi::encode_trailer(Trailer{{"red"}, one_day, SINUSOIDAL}, 1, 1);
+    OK(v1.has_value() && v2.has_value());
+    if (!v1 || !v2) return;
+    rumi::TrailerHead head{};
+    std::memcpy(&head, v1->data(), sizeof head);
+    EQ(head.version, rumi::TRAILER_VERSION);
+    std::memcpy(&head, v2->data(), sizeof head);
+    EQ(head.version, rumi::TRAILER_VERSION_CRS);
+    const std::size_t n = std::strlen(SINUSOIDAL);
+    EQ(v2->size(), v1->size() + 2 + n);
+    OK(std::equal(v1->begin() + sizeof head, v1->end(),
+                  v2->begin() + sizeof head));
+    std::uint16_t stored = 0;
+    std::memcpy(&stored, v2->data() + v1->size(), 2);
+    EQ(stored, n);
+
+    auto back = rumi::decode_trailer(*v2, 1, 1);
+    OK(back.has_value());
+    if (back) {
+        OK(back->crs == SINUSOIDAL);
+        OK(back->bands == std::vector<std::string>{"red"});
+        EQ(back->time.coords.front(), 19723);
+    }
+    auto plain = rumi::decode_trailer(*v1, 1, 1);
+    OK(plain && plain->crs.empty());
+
+    CASE("the writer stores only a PROJJSON object")
+    auto refusal = [&](std::string crs) {
+        auto out = rumi::encode_trailer(Trailer{{"red"}, one_day, std::move(crs)},
+                                        1, 1);
+        return out ? std::string() : out.error();
+    };
+    OK(says(refusal(R"(PROJCRS["MODIS Sinusoidal"])"), "not a PROJJSON object"));
+    OK(says(refusal("ESRI:54009"), "not a PROJJSON object"));
+    OK(says(refusal(" {} "), "not a PROJJSON object"));
+    OK(says(refusal(std::string("{\0}", 3)), "contains a NUL"));
+    OK(says(refusal("{\xC0\xAF}"), "not valid UTF-8"));
+    OK(says(refusal("{" + std::string(65534, ' ') + "}"), "past the 65535"));
+    OK(refusal("{" + std::string(65533, ' ') + "}").empty());
+
+    CASE("a reader refuses a damaged CRS definition")
+    const std::size_t len_at = v1->size();
+    auto empty = *v1;
+    head = {rumi::TRAILER_MAGIC, rumi::TRAILER_VERSION_CRS};
+    std::memcpy(empty.data(), &head, sizeof head);
+    empty.resize(empty.size() + 2, std::byte{0});
+    auto dec = rumi::decode_trailer(empty, 1, 1);
+    OK(!dec && says(dec.error(), "the CRS definition is empty"));
+
+    auto cut = *v2;
+    cut.resize(len_at + 1);
+    dec = rumi::decode_trailer(cut, 1, 1);
+    OK(!dec && says(dec.error(), "ends before the length of its CRS"));
+
+    auto short_text = *v2;
+    short_text.pop_back();
+    dec = rumi::decode_trailer(short_text, 1, 1);
+    OK(!dec && says(dec.error(), "runs past the end of the trailer"));
+
+    auto longer = *v2;
+    longer.push_back(std::byte{0});
+    dec = rumi::decode_trailer(longer, 1, 1);
+    OK(!dec && says(dec.error(), "1 extra byte after the CRS definition"));
+
+    // A version 1 trailer carrying the text is refused, not read as version 2.
+    auto unmarked = *v2;
+    head = {rumi::TRAILER_MAGIC, rumi::TRAILER_VERSION};
+    std::memcpy(unmarked.data(), &head, sizeof head);
+    dec = rumi::decode_trailer(unmarked, 1, 1);
+    OK(!dec && says(dec.error(), "extra bytes after the time residuals"));
+
+    auto wkt = *v2;
+    wkt[len_at + 2] = std::byte{'P'};
+    dec = rumi::decode_trailer(wkt, 1, 1);
+    OK(!dec && says(dec.error(), "not a PROJJSON object"));
+
+    auto future = *v2;
+    head = {rumi::TRAILER_MAGIC, 3};
+    std::memcpy(future.data(), &head, sizeof head);
+    dec = rumi::decode_trailer(future, 1, 1);
+    OK(!dec && says(dec.error(), "trailer version 3"));
+}
+
+std::vector<std::byte> file_bytes(const std::string& path)
+{
+    std::vector<std::byte> bytes;
+    if (std::FILE* f = std::fopen(path.c_str(), "rb")) {
+        for (int c; (c = std::fgetc(f)) != EOF;) bytes.push_back(std::byte(c));
+        std::fclose(f);
+    }
+    return bytes;
+}
+
+std::string index_error(const std::vector<std::byte>& bytes)
+{
+    rumi::MemorySource memory(bytes.data(), bytes.size());
+    auto blob = rumi::build_blob_from_source(memory);
+    return blob ? std::string() : blob.error().message;
+}
+
+void test_user_defined_crs()
+{
+    constexpr std::size_t n = 4;  // 32 by 32 in 16-pixel tiles
+    std::vector<std::vector<unsigned char>> payload(n);
+    std::vector<const unsigned char*> ptrs(n);
+    std::vector<std::size_t> sizes(n);
+    for (std::size_t i = 0; i < n; ++i) {
+        payload[i].assign(64, static_cast<unsigned char>(i));
+        ptrs[i]  = payload[i].data();
+        sizes[i] = payload[i].size();
+    }
+    const double modis[6] = {463.3127, 0, -20015109.354, 0, -463.3127,
+                             10007554.677};
+    auto says = [](const std::string& error, const char* what) {
+        return error.find(what) != std::string::npos;
+    };
+    const std::string base = "/tmp/rumi_crs_" + std::to_string(std::random_device{}());
+    const std::string user_path = base + "_user.rumi";
+    const std::string epsg_path = base + "_epsg.rumi";
+
+    CASE("a CRS the trailer defines leaves the header and the frames in place")
+    auto user = desc_of(32, 32, 16, 1, modis, rumi::CRS_USER_DEFINED);
+    label(user);
+    user.trailer.crs = SINUSOIDAL;
+    user.crs_model   = rumi::MODEL_PROJECTED;
+    auto epsg = desc_of(32, 32, 16, 1, modis, 32718);
+    label(epsg);
+
+    auto user_blob = rumi::write_file(user_path.c_str(), user, ptrs.data(),
+                                      sizes.data(), n);
+    auto epsg_blob = rumi::write_file(epsg_path.c_str(), epsg, ptrs.data(),
+                                      sizes.data(), n);
+    OK(user_blob && epsg_blob);
+    if (!user_blob || !epsg_blob) return;
+    OK(*user_blob == *epsg_blob);
+    EQ(*rumi::base_offset(user), *rumi::base_offset(epsg));
+    const auto user_bytes = file_bytes(user_path);
+    const auto epsg_bytes = file_bytes(epsg_path);
+    EQ(user_bytes.size(), epsg_bytes.size() + 2 + std::strlen(SINUSOIDAL));
+
+    rumi::FileGeo geo{};
+    rumi::Trailer trailer{};
+    auto rebuilt = rumi::build_blob_from_file(user_path.c_str(), &geo, &trailer);
+    OK(rebuilt && *rebuilt == *user_blob);
+    EQ(geo.epsg, rumi::CRS_USER_DEFINED);
+    EQ(geo.transform[0], modis[0]);
+    OK(trailer.crs == SINUSOIDAL);
+
+    CASE("a geographic definition takes the geographic key")
+    for (const std::uint16_t model : {rumi::MODEL_PROJECTED, rumi::MODEL_GEOGRAPHIC}) {
+        auto keys = rumi::build_user_geokeys(model, false);
+        OK(keys.has_value());
+        if (!keys) continue;
+        std::uint16_t v[16];
+        std::memcpy(v, keys->directory.data(), 32);
+        EQ(v[7], model);
+        EQ(v[12], model == rumi::MODEL_GEOGRAPHIC ? rumi::GEOGRAPHIC_TYPE
+                                                  : rumi::PROJECTED_TYPE);
+        EQ(v[15], rumi::CRS_USER_DEFINED);
+    }
+    OK(!rumi::build_user_geokeys(rumi::MODEL_UNDEFINED, false).has_value());
+    OK(!rumi::build_user_geokeys(3, false).has_value());
+    OK(!rumi::build_geokeys(rumi::CRS_USER_DEFINED, false).has_value());
+
+    CASE("the writer pairs EPSG 32767 with a definition and a model")
+    auto refusal = [&](rumi::WriteDesc d) {
+        const std::string path = base + "_refused.rumi";
+        auto out = rumi::write_file(path.c_str(), d, ptrs.data(), sizes.data(), n);
+        std::remove(path.c_str());
+        return out ? std::string() : out.error().message;
+    };
+    auto no_text = user;
+    no_text.trailer.crs.clear();
+    OK(says(refusal(no_text), "none was given"));
+    auto coded = epsg;
+    coded.trailer.crs = SINUSOIDAL;
+    OK(says(refusal(coded), "needs EPSG 32767"));
+    auto no_model = user;
+    no_model.crs_model = 0;
+    OK(says(refusal(no_model), "crs_model is 0"));
+    auto odd_model = user;
+    odd_model.crs_model = 3;
+    OK(says(refusal(odd_model), "crs_model is 3"));
+    auto stray_model = epsg;
+    stray_model.crs_model = rumi::MODEL_PROJECTED;
+    OK(says(refusal(stray_model), "only a CRS the trailer defines"));
+    auto bare = desc_of(32, 32, 16, 1, nullptr, 0);
+    label(bare);
+    bare.trailer.crs = SINUSOIDAL;
+    OK(says(refusal(bare), "needs EPSG 32767"));
+
+    CASE("a reader refuses a GeoKey and a trailer that disagree")
+    // Swap trailers between the two files: the frames end at the same offset.
+    const std::size_t frames_end = epsg_bytes.size()
+        - rumi::encode_trailer(epsg.trailer, 1, 1)->size();
+    std::vector<std::byte> lost(user_bytes.begin(),
+                                user_bytes.begin() + frames_end);
+    lost.insert(lost.end(), epsg_bytes.begin() + frames_end, epsg_bytes.end());
+    OK(says(index_error(lost), "the trailer has no CRS definition"));
+
+    std::vector<std::byte> stray(epsg_bytes.begin(),
+                                 epsg_bytes.begin() + frames_end);
+    stray.insert(stray.end(), user_bytes.begin() + frames_end, user_bytes.end());
+    OK(says(index_error(stray), "do not name the user-defined CRS 32767"));
+
+    CASE("the C API writes the definition and info returns it")
+    const char* texts[1] = {"band 0"};
+    const std::int64_t day[1] = {1704067200};
+    rumi_write_desc desc{};
+    desc.image_width       = 32;
+    desc.image_length      = 32;
+    desc.time_count        = 1;
+    desc.tile_size         = 16;
+    desc.samples_per_pixel = 1;
+    desc.dtype             = RUMI_DT_UINT16;
+    desc.transform         = modis;
+    desc.epsg              = RUMI_CRS_USER_DEFINED;
+    desc.band_texts        = texts;
+    desc.band_text_count   = 1;
+    desc.time_type         = rumi::TIME_INSTANT;
+    desc.time              = day;
+    desc.time_coords       = 1;
+    desc.crs_projjson      = SINUSOIDAL;
+    desc.crs_model         = 1;
+    auto write = [&]() {
+        unsigned char* blob = nullptr;
+        std::size_t blob_size = 0;
+        const rumi_status st = rumi_write(user_path.c_str(), &desc, ptrs.data(),
+                                          sizes.data(), n, &blob, &blob_size);
+        rumi_free(blob);
+        return st;
+    };
+    EQ(write(), RUMI_OK);
+
+    rumi_source* src = nullptr;
+    rumi_metadata meta{};
+    EQ(rumi_source_file(user_path.c_str(), &src), RUMI_OK);
+    if (src) EQ(rumi_info(src, nullptr, 0, &meta), RUMI_OK);
+    EQ(meta.epsg, std::uint32_t(RUMI_CRS_USER_DEFINED));
+    OK(meta.crs_projjson && std::strcmp(meta.crs_projjson, SINUSOIDAL) == 0);
+    rumi_metadata header{};
+    EQ(rumi_info(nullptr, meta.blob, meta.blob_size, &header), RUMI_OK);
+    OK(header.crs_projjson == nullptr);
+    rumi_metadata_free(&header);
+    rumi_metadata_free(&meta);
+    OK(meta.crs_projjson == nullptr);
+    rumi_source_free(src);
+
+    CASE("the C API bounds the scan of an unterminated definition")
+    std::vector<char> endless(rumi::MAX_CRS_TEXT_BYTES + 1, '{');
+    desc.crs_projjson = endless.data();
+    EQ(write(), RUMI_ERR_INVALID);
+    OK(says(rumi_last_error(), "exceeds the 65535 bytes"));
+    desc.crs_projjson = "";
+    EQ(write(), RUMI_ERR_INVALID);
+    OK(says(rumi_last_error(), "crs_projjson is empty"));
+
+    std::remove(user_path.c_str());
+    std::remove(epsg_path.c_str());
+}
+
 int main()
 {
     test_checksum_verification();
@@ -2561,6 +2851,8 @@ int main()
     test_trailer_bands();
     test_trailer_malformed();
     test_trailer_budgets();
+    test_trailer_crs();
+    test_user_defined_crs();
     test_c_api_metadata();
     test_base_offset_matches_the_spec();
     test_frame_start_without_frames();
