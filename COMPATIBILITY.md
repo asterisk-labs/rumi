@@ -34,12 +34,12 @@ contain a breaking change, and the changelog calls it out.
 
 ## GeoZL and OpenZL
 
-The `extern/geozl` submodule is pinned to GeoZL 0.37.0. GeoZL carries the
+The `extern/geozl` submodule is pinned to GeoZL 0.38.0. GeoZL carries the
 OpenZL `v0.3.0` release.
 
 GeoZL is linked into `librumi`, and Python, R and Julia compress with it, so
 none of them depends on a GeoZL package. The JavaScript reader uses
-`@asterisk-labs/geozl` 0.37.0.
+`@asterisk-labs/geozl` 0.38.0.
 
 Rumi's tests write frames with the GeoZL Python binding built from the
 submodule, so they always match the C core Rumi vendors. The R and Julia

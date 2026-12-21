@@ -10,7 +10,7 @@ Notable user-visible changes are recorded here.
 
 ### Changed
 
-- Rumi now builds with Karu 0.6.3.
+- Rumi now builds with GeoZL 0.38.0 and Karu 0.6.3.
 
 ### Fixed
 

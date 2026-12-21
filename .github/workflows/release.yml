@@ -379,7 +379,7 @@ jobs:
           source /tmp/rumi-wheel-test/bin/activate
           python -m pip install -q --upgrade pip
           python -m pip install wheelhouse/*.whl
-          python -m pip install -q pytest 'geozl==0.37.0' 'torch==2.11.*'
+          python -m pip install -q pytest 'geozl==0.38.0' 'torch==2.11.*'
           python - <<'PY'
           from rumi._ffi import lib
           assert lib.rumi_gpu_available(lib.RUMI_DEVICE_METAL)
