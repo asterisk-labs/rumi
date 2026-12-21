@@ -895,9 +895,10 @@ contains a four-short header followed by three four-short keys, for a total of
 <p>A geographic CRS uses key <code>2048</code>; a projected CRS uses key <code>3072</code>. The key MUST
 agree with <code>GTModelTypeGeoKey</code>. The EPSG code MUST be defined by the EPSG
 registry and fall between <code>1024</code> and <code>32766</code>.</p>
-<p>A writer MUST obtain the CRS type from the EPSG registry or a PROJ database. It
-MUST NOT infer the type from the numeric code. A reader obtains the type from
-<code>GTModelTypeGeoKey</code>.</p>
+<p>A writer MUST obtain the type of an EPSG code from the EPSG registry or a PROJ
+database, and MUST NOT infer it from the numeric code. The type of a CRS stored
+as <code>32767</code> is the <a href="#crs-definition">model</a> its definition gives. A reader
+obtains the type from <code>GTModelTypeGeoKey</code>.</p>
 <h3 id="crs-without-an-epsg-code">CRS without an EPSG code</h3>
 <p>A CRS that the EPSG registry does not define, such as <code>ESRI:54009</code> or the
 MODIS sinusoidal grid, stores <code>32767</code>, GeoTIFF's user-defined value, in the CRS

@@ -525,9 +525,10 @@ A geographic CRS uses key `2048`; a projected CRS uses key `3072`. The key MUST
 agree with `GTModelTypeGeoKey`. The EPSG code MUST be defined by the EPSG
 registry and fall between `1024` and `32766`.
 
-A writer MUST obtain the CRS type from the EPSG registry or a PROJ database. It
-MUST NOT infer the type from the numeric code. A reader obtains the type from
-`GTModelTypeGeoKey`.
+A writer MUST obtain the type of an EPSG code from the EPSG registry or a PROJ
+database, and MUST NOT infer it from the numeric code. The type of a CRS stored
+as `32767` is the [model](#crs-definition) its definition gives. A reader
+obtains the type from `GTModelTypeGeoKey`.
 
 ### CRS without an EPSG code
 
