@@ -505,6 +505,15 @@ col_rot  y_res    0  y_origin
 
 The third row MUST be zero.
 
+The matrix takes a pixel position (column, row) to map coordinates (x, y).
+With PixelIsArea, position (0, 0) is the outer corner of the first pixel.
+With PixelIsPoint, it is the centre of the first pixel, as GeoTIFF defines it
+and GDAL reads it. GDAL's geotransform always treats pixels as areas
+([GDAL RFC 33](https://gdal.org/en/stable/development/rfc/rfc33_gtiff_pixelispoint.html)),
+so for a PixelIsPoint raster the stored `x_origin` is GDAL's plus
+`(x_res + row_rot) / 2`, and the stored `y_origin` is GDAL's plus
+`(col_rot + y_res) / 2`.
+
 ### GeoKeyDirectoryTag
 
 rumi represents a CRS by EPSG code, or by `32767` and a
