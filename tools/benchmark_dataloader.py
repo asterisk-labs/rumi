@@ -114,7 +114,7 @@ def prepare_data(args: argparse.Namespace) -> Path:
 
     rng = np.random.default_rng(args.seed)
     pattern = "b (row h) (col w) -> row col (b h w)"
-    graphs = {}
+    chain = geozl.chain(geozl.Planar(), geozl.openzl.Zigzag(), geozl.openzl.Zstd())
     files = []
     for index in range(args.scenes):
         data = rng.integers(
@@ -122,12 +122,7 @@ def prepare_data(args: argparse.Namespace) -> Path:
         )
         frames = rumi.frames(data, pattern, args.tile)
         for frame in frames:
-            graph = graphs.get(frame.data.shape)
-            if graph is None:
-                graph = graphs[frame.data.shape] = geozl.graph(
-                    frame.data, "planar>zigzag>zstd"
-                )
-            frame.compressed = geozl.compress(frame.data, graph=graph)
+            frame.compressed = geozl.compress(frame.data, chain)
         name = f"scene-{index:03d}.rumi"
         path = directory / name
         header = rumi.write(

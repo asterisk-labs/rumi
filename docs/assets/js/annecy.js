@@ -1,6 +1,6 @@
 // The Lake Annecy file of the landing page and the docs, written by
 // tools/make_hero.py. Four Sentinel-2 bands of 1280 by 1280 pixels in tiles of
-// 256, one band per frame, each frame with the smaller GPU recipe.
+// 256, one band per frame, each frame with the smaller of two GPU chains.
 
 (function (rumi) {
   'use strict';
@@ -17,8 +17,8 @@
     headerSize: 232,
     countMin: 38991,
     countBits: 16,
-    recipes: { p: 'planar>zigzag>pfor', l: 'planar>zigzag>lanes' },
-    // per band, row by row: the recipe each frame chose and its size in bytes
+    chains: { p: 'Planar, Zigzag and Pfor', l: 'Planar, Zigzag and Lanes' },
+    // per band, row by row: the chain each frame chose and its size in bytes
     frames: [
       ['lppllppllllplpllllllllllp', [80707, 67791, 68439, 64795, 71349, 70671, 68693, 60885, 73804, 67588, 62860, 71049, 74014, 67087, 67647, 65497, 68042, 72177, 69163, 64972, 71042, 64682, 68415, 72335, 67649]],
       ['lpplllppllllppllllppllllp', [80328, 67019, 67330, 71636, 74975, 73784, 69600, 56339, 75315, 74547, 70202, 74207, 72986, 65888, 73588, 72304, 72451, 74865, 69986, 67862, 73771, 70762, 73737, 73643, 70100]],

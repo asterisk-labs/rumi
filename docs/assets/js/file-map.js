@@ -44,7 +44,7 @@
         row: Math.floor(spatial / across),
         col: spatial % across,
         size: file.frames[b][1][spatial],
-        recipe: file.recipes[file.frames[b][0][spatial]]
+        chain: file.chains[file.frames[b][0][spatial]]
       });
     }
 
@@ -129,7 +129,7 @@
       cell.setAttribute('aria-label', title);
       wire(cell, panel, function () {
         info(panel, title, 'bytes ' + bytes(frame.offset) + ' to ' + bytes(frame.offset + frame.size) + ', ' + bytes(frame.size) + ' bytes',
-          'One OpenZL frame, compressed with ' + frame.recipe + '. Its offset is ' + bytes(f.base) +
+          'One OpenZL frame, compressed with ' + frame.chain + '. Its offset is ' + bytes(f.base) +
           ' plus the sizes of the ' + frame.k + ' frames before it, and its index is (' + (frame.row * f.across + frame.col) +
           ' * ' + f.B + ' + ' + frame.band + ') = ' + frame.k + '.');
       }, hint);

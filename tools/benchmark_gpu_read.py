@@ -24,7 +24,8 @@ from pathlib import Path
 
 import rumi
 
-RECIPES = {"pfor": "planar>zigzag>pfor", "pivco": "planar>zigzag>lanes"}
+# The codecs that end a chain and that a GPU can decode.
+CHAINS = ("pfor", "lanes")
 METRICS = ("first_ms", "warm_ms", "cold_ms", "batch_ms", "pipelined_ms")
 
 
@@ -44,7 +45,7 @@ def synthetic(size: int, bands: int, seed: int):
 
 
 def prepare_data(args: argparse.Namespace) -> Path:
-    """Encode the scene once per recipe, reusing an exact match."""
+    """Encode the scene once per chain, reusing an exact match."""
     directory = args.data_dir.resolve()
     directory.mkdir(parents=True, exist_ok=True)
     manifest = directory / "manifest.json"
@@ -53,7 +54,7 @@ def prepare_data(args: argparse.Namespace) -> Path:
         "size": args.size,
         "bands": args.bands,
         "tile": args.tile,
-        "recipes": sorted(args.recipes),
+        "chains": sorted(args.chains),
         "seed": args.seed,
     }
     if manifest.exists():
@@ -71,16 +72,13 @@ def prepare_data(args: argparse.Namespace) -> Path:
     else:
         data = synthetic(args.size, args.bands, args.seed)
 
-    for name in args.recipes:
+    last = {"pfor": geozl.Pfor(), "lanes": geozl.Lanes()}
+    for name in args.chains:
         frames = rumi.frames(
             data, "b (row h) (col w) -> row col b (h w)", tile_size=args.tile)
-        graphs = {}
+        chain = geozl.chain(geozl.Planar(), geozl.openzl.Zigzag(), last[name])
         for frame in frames:
-            graph = graphs.get(frame.data.shape)
-            if graph is None:
-                graph = graphs[frame.data.shape] = geozl.graph(
-                    frame.data, RECIPES[name])
-            frame.compressed = geozl.compress(frame.data, graph=graph)
+            frame.compressed = geozl.compress(frame.data, chain)
         header = rumi.write(
             directory / f"{name}.rumi", frames,
             bands=[f"Band {b + 1}" for b in range(data.shape[0])],
@@ -107,8 +105,8 @@ def child_trial(args: argparse.Namespace) -> None:
     rumi.set_num_threads(args.threads)
     directory = args.manifest.parent
     shape = json.loads(args.manifest.read_text())["shape"]
-    path = directory / f"{args.recipe}.rumi"
-    header = (directory / f"{args.recipe}.header").read_bytes()
+    path = directory / f"{args.chain}.rumi"
+    header = (directory / f"{args.chain}.header").read_bytes()
     device = torch.device(args.device)
     sync = torch.cuda.synchronize
     cold_reads = hasattr(os, "posix_fadvise")
@@ -169,7 +167,7 @@ def child_trial(args: argparse.Namespace) -> None:
     pipelined = (time.perf_counter() - start) * 1000 / len(batches)
 
     print(json.dumps({
-        "recipe": args.recipe,
+        "chain": args.chain,
         "threads": args.threads,
         "first_ms": first,
         "warm_ms": statistics.median(warm),
@@ -180,17 +178,17 @@ def child_trial(args: argparse.Namespace) -> None:
 
 
 def run_parent(args: argparse.Namespace, manifest: Path) -> None:
-    configs = [(recipe, threads) for recipe in args.recipes
+    configs = [(chain, threads) for chain in args.chains
                for threads in args.threads_list]
     results = {config: [] for config in configs}
     order_rng = random.Random(args.seed)
     for trial in range(args.trials):
         jobs = list(configs)
         order_rng.shuffle(jobs)
-        for recipe, threads in jobs:
+        for chain, threads in jobs:
             command = [
                 sys.executable, str(Path(__file__).resolve()), "--child",
-                "--manifest", str(manifest), "--recipe", recipe,
+                "--manifest", str(manifest), "--chain", chain,
                 "--threads", str(threads), "--device", args.device,
                 "--chip", str(args.chip), "--batch-size", str(args.batch_size),
                 "--batches", str(args.batches), "--repeats", str(args.repeats),
@@ -205,20 +203,20 @@ def run_parent(args: argparse.Namespace, manifest: Path) -> None:
                 sys.stderr.write(error.stderr)
                 raise
             record = json.loads(completed.stdout.strip().splitlines()[-1])
-            results[recipe, threads].append(record)
-            print(f"trial {trial + 1}/{args.trials} {recipe:6s} {threads:3d} "
+            results[chain, threads].append(record)
+            print(f"trial {trial + 1}/{args.trials} {chain:6s} {threads:3d} "
                   f"threads  warm {record['warm_ms']:8.1f} ms  "
                   f"batch {record['batch_ms']:6.2f} ms", flush=True)
 
     print("\nMedian milliseconds over trials.\n")
-    print("| recipe | threads | first | warm | cold | batch | pipelined |")
+    print("| chain | threads | first | warm | cold | batch | pipelined |")
     print("|---|---:|---:|---:|---:|---:|---:|")
-    for (recipe, threads), records in results.items():
+    for (chain, threads), records in results.items():
         cells = []
         for metric in METRICS:
             values = [r[metric] for r in records if r[metric] is not None]
             cells.append(f"{statistics.median(values):.1f}" if values else "n/a")
-        print(f"| {recipe} | {threads} | " + " | ".join(cells) + " |")
+        print(f"| {chain} | {threads} | " + " | ".join(cells) + " |")
 
 
 def parser() -> argparse.ArgumentParser:
@@ -229,8 +227,7 @@ def parser() -> argparse.ArgumentParser:
     out.add_argument("--size", type=int, default=4096)
     out.add_argument("--bands", type=int, default=3)
     out.add_argument("--tile", type=int, default=512)
-    out.add_argument("--recipes", nargs="+", choices=RECIPES,
-                     default=list(RECIPES))
+    out.add_argument("--chains", nargs="+", choices=CHAINS, default=list(CHAINS))
     out.add_argument("--threads", dest="threads_list", type=int, nargs="+",
                      default=[1, 8])
     out.add_argument("--device", default="cuda:0")
@@ -242,7 +239,7 @@ def parser() -> argparse.ArgumentParser:
     out.add_argument("--seed", type=int, default=20261112)
     out.add_argument("--child", action="store_true", help=argparse.SUPPRESS)
     out.add_argument("--manifest", type=Path, help=argparse.SUPPRESS)
-    out.add_argument("--recipe", choices=RECIPES, help=argparse.SUPPRESS)
+    out.add_argument("--chain", choices=CHAINS, help=argparse.SUPPRESS)
     return out
 
 

@@ -5,7 +5,7 @@
 // into pinned staging and the decoded samples cross PCIe. With "auto", OpenZL
 // only captures the payload, the compressed bytes cross and the PFOR and PivCo
 // kernels expand them on the GPU. The dot is the data, it grows where it is
-// decompressed and it waits at each step as long as that step takes. Recipes
+// decompressed and it waits at each step as long as that step takes. Chains
 // and frame sizes come from a real file, in annecy.js.
 
 (function (rumi) {
@@ -39,7 +39,7 @@
   var NS = 'http://www.w3.org/2000/svg';
   var ASSETS = 'assets/hero/';
 
-  // per band, row by row: the recipe each frame chose and its size in bytes
+  // per band, row by row: the chain each frame chose and its size in bytes
   var FRAMES = rumi.annecy.frames;
 
   var REGIONS = [
