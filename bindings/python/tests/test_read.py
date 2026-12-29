@@ -13,7 +13,7 @@ from rumi._native import _Spec
 
 geozl = pytest.importorskip("geozl")
 
-GRAPH = "planar>zigzag>zstd"
+CHAIN = geozl.chain(geozl.Planar(), geozl.openzl.Zigzag(), geozl.openzl.Zstd())
 
 
 PATTERNS = {"tile": "b (row h) (col w) -> row col b (h w)",
@@ -27,12 +27,8 @@ def image(tmp_path_factory):
     rng = np.random.default_rng(0)
     data = rng.integers(0, 3000, (3, 100, 130)).astype(np.uint16)
     tf = rumi.frames(data, "b (row h) (col w) -> row col b (h w)", 32)
-    graphs = {}
     for t in tf:
-        g = graphs.get(t.data.shape)
-        if g is None:
-            g = graphs[t.data.shape] = geozl.graph(t.data, GRAPH)
-        t.compressed = geozl.compress(t.data, graph=g)
+        t.compressed = geozl.compress(t.data, CHAIN)
     path = tmp_path_factory.mktemp("read") / "img.rumi"
     header = rumi.write(path, tf, **labels(tf))
     return str(path), header, data
@@ -288,8 +284,8 @@ def test_fused_planar_pfor_frame_round_trips(tmp_path):
     data = (3 * x + 5 * y).astype(np.uint16)[None, :, :]
     tf = rumi.frames(data, "b (row h) (col w) -> row col b (h w)", 32)
     for frame in tf:
-        graph = geozl.graph(frame.data, "planar>zigzag>pfor")
-        frame.compressed = geozl.compress(frame.data, graph=graph)
+        frame.compressed = geozl.compress(
+            frame.data, geozl.chain(geozl.Planar(), geozl.openzl.Zigzag(), geozl.Pfor()))
 
     path = tmp_path / "planar-pfor.rumi"
     header = rumi.write(path, tf, **labels(tf))
@@ -444,12 +440,8 @@ def cell_image(tmp_path_factory):
     rng = np.random.default_rng(1)
     data = rng.integers(0, 3000, (5, 100, 130)).astype(np.uint16)
     tf = rumi.frames(data, "b (row h) (col w) -> row col (b h w)", 32)
-    graphs = {}
     for t in tf:
-        g = graphs.get(t.data.shape)
-        if g is None:
-            g = graphs[t.data.shape] = geozl.graph(t.data, GRAPH)
-        t.compressed = geozl.compress(t.data, graph=g)
+        t.compressed = geozl.compress(t.data, CHAIN)
     path = tmp_path_factory.mktemp("cell") / "img.rumi"
     header = rumi.write(path, tf, **labels(tf))
     return str(path), header, data
@@ -476,12 +468,8 @@ def test_every_layout_reads_the_same_window(tmp_path, bands):
     out = {}
     for unit, pattern in PATTERNS.items():
         tf = rumi.frames(data, pattern, 32)
-        graphs = {}
         for t in tf:
-            g = graphs.get(t.data.shape)
-            if g is None:
-                g = graphs[t.data.shape] = geozl.graph(t.data, GRAPH)
-            t.compressed = geozl.compress(t.data, graph=g)
+            t.compressed = geozl.compress(t.data, CHAIN)
         path = tmp_path / f"{unit}.rumi"
         header = rumi.write(path, tf, **labels(tf))
         out[unit] = np.asarray(
@@ -500,7 +488,7 @@ def test_a_chunky_frame_holds_the_pixel_spectrum(tmp_path):
     assert tf[0].data.shape == (32, 32, 4)
     assert tf[-1].data.shape == (6, 26, 4)          # the corner, cut to bounds
     for t in tf:
-        t.compressed = geozl.compress(t.data, graph=geozl.graph(t.data, GRAPH))
+        t.compressed = geozl.compress(t.data, CHAIN)
     path = tmp_path / "chunky.rumi"
     header = rumi.write(path, tf, **labels(tf))
     assert rumi.info(header=header).frame_layout == "h w b"
@@ -510,7 +498,7 @@ def test_a_chunky_frame_holds_the_pixel_spectrum(tmp_path):
 def _write(tmp_path, name, data, unit, tile=16):
     tf = rumi.frames(data, PATTERNS[unit], tile)
     for t in tf:
-        t.compressed = geozl.compress(t.data, graph=geozl.graph(t.data, GRAPH))
+        t.compressed = geozl.compress(t.data, CHAIN)
     path = tmp_path / f"{name}.rumi"
     header = rumi.write(path, tf, **labels(tf))
     return str(path), header
@@ -545,7 +533,7 @@ def test_a_chunky_read_decodes_each_frame_once(tmp_path):
     data = rng.integers(0, 3000, (5, 100, 130)).astype(np.uint16)
     tf = rumi.frames(data, PATTERNS["chunky"], 32)
     for t in tf:
-        t.compressed = geozl.compress(t.data, graph=geozl.graph(t.data, GRAPH))
+        t.compressed = geozl.compress(t.data, CHAIN)
     header = rumi.write(tmp_path / "chunky.rumi", tf, **labels(tf))
     one = plan(header, bands=[0], y=(0, 100), x=(0, 130))
     all_five = plan(header, bands=[0, 1, 2, 3, 4], y=(0, 100), x=(0, 130))
@@ -577,8 +565,7 @@ def test_a_cell_batch_round_trips(tmp_path):
         cube = (base + i * 100).astype(np.uint16)
         tf = rumi.frames(cube, "b (row h) (col w) -> row col (b h w)", 32)
         for t in tf:
-            t.compressed = geozl.compress(t.data,
-                                          graph=geozl.graph(t.data, GRAPH))
+            t.compressed = geozl.compress(t.data, CHAIN)
         path = tmp_path / f"s{i}.rumi"
         header = rumi.write(path, tf, **labels(tf))
         paths.append(str(path))
@@ -596,7 +583,7 @@ def test_bool_reads_through_numpy_torch_and_dlpack(tmp_path):
     tf = rumi.frames(data, "b (row h) (col w) -> row col (b h w)", 16)
     for t in tf:
         raw = t.data.view(np.uint8)
-        t.compressed = geozl.compress(raw, graph=geozl.graph(raw, GRAPH))
+        t.compressed = geozl.compress(raw, CHAIN)
     path = tmp_path / "bool.rumi"
     header = rumi.write(path, tf, **labels(tf))
 

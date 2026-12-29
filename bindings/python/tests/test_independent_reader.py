@@ -218,13 +218,9 @@ TEXTS = ["B2, Blue, 492.4nm", "B3, Green, 559.8nm", "B4, Red, 664.6nm"]
 
 def store(tmp_path, pattern, arr, **kw):
     tf = rumi.frames(arr, pattern, TILE)
-    graphs = {}
+    chain = geozl.chain(geozl.Planar(), geozl.openzl.Zigzag(), geozl.openzl.Zstd())
     for frame in tf:
-        graph = graphs.get(frame.data.shape)
-        if graph is None:
-            graph = graphs[frame.data.shape] = geozl.graph(
-                frame.data, "planar>zigzag>zstd")
-        frame.compressed = geozl.compress(frame.data, graph=graph)
+        frame.compressed = geozl.compress(frame.data, chain)
     path = tmp_path / "a.rumi"
     return path, rumi.write(path, tf, **{**labels(tf), **kw})
 

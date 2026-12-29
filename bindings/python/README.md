@@ -7,8 +7,16 @@ Python bindings for Rumi, stateless raster storage for AI4EO. Rumi stores images
 pip install rumi-eo
 ```
 
-Use `rumi.geozl` to compress frames before writing. It uses the GeoZL linked
-into Rumi; a separate `geozl` package is not required.
+Compress the frames with `rumi.geozl` before writing them. It is the GeoZL linked
+into Rumi, with the codecs of the `geozl` package, which you do not need to install.
+
+```python
+from rumi import geozl
+
+chain = geozl.chain(geozl.Planar(), geozl.openzl.Zigzag(), geozl.openzl.Zstd())
+for frame in frames:
+    frame.compressed = geozl.compress(frame.data, chain)
+```
 
 Rumi currently supports Linux and macOS, on Python 3.11 to 3.15. The
 format and APIs may change before 1.0. See the
@@ -43,8 +51,10 @@ cpu_decoded = rumi.read(path, header, framework="torch", device="mps",
                          window=(row, column, height, width))
 ```
 
-The header, byte ranges and copy plan stay on the CPU. PFOR and `lanes` frames of
-one- and two-byte samples decode on the device when they have one chunk; other
+The header, byte ranges and copy plan stay on the CPU. Frames of 8 and 16 bit samples
+compressed with `Planar(), openzl.Zigzag()` and then `Pfor()` or `Lanes()` decode on the
+device, and so do the `uint16` frames of `Wavelet`. GeoZL lists
+[every chain that does](https://asterisk.coop/geozl/api-gpu.html#routing). Other
 frames use CPU staging before GeoZL writes the result to the selected GPU.
 `decode_backend="cpu"` forces complete CPU decoding for all selected frames;
 `"auto"` is the default. A CUDA import makes the framework's current stream

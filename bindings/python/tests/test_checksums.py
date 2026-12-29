@@ -12,7 +12,7 @@ from _labels import labels
 
 geozl = pytest.importorskip("geozl")
 
-GRAPH = "planar>zigzag>zstd"
+CHAIN = geozl.chain(geozl.Planar(), geozl.openzl.Zigzag(), geozl.openzl.Zstd())
 
 
 @pytest.fixture(scope="module")
@@ -21,12 +21,8 @@ def image(tmp_path_factory):
     rng = np.random.default_rng(0)
     data = rng.integers(0, 3000, (2, 64, 64)).astype(np.uint16)
     tf = rumi.frames(data, "b (row h) (col w) -> row col b (h w)", 32)
-    graphs = {}
     for t in tf:
-        g = graphs.get(t.data.shape)
-        if g is None:
-            g = graphs[t.data.shape] = geozl.graph(t.data, GRAPH)
-        t.compressed = geozl.compress(t.data, graph=g)
+        t.compressed = geozl.compress(t.data, CHAIN)
     path = tmp_path_factory.mktemp("checksums") / "img.rumi"
     rumi.write(path, tf, **labels(tf))
     return str(path)

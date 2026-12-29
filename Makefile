@@ -9,6 +9,8 @@
 # make playground serve the JavaScript MapLibre playground
 # make lint       run Ruff and mypy on the Python binding
 # make ctest      build and run the C++ component tests
+# make chains     copy GeoZL's chains and codecs into the bindings
+# make chains-check verify that the copied chains are current
 # make r          build the R binding
 # make r-vendor   copy native sources into the R source package
 # make r-vendor-check verify that the copied R sources are current
@@ -62,7 +64,7 @@ CMAKE_OPTS  := -G $(GEN) -DCMAKE_BUILD_TYPE=$(BUILD_TYPE) \
                -DRUMI_BUILD_SHARED_LIB=ON $(CMAKE_FLAGS)
 
 .PHONY: all build configure lib stage-lib python geozl-python py-test test js-install js-test playground lint ctest docs docs-examples \
-        r r-vendor r-vendor-check r-check julia bindings-test bindings-fixtures sync \
+        chains chains-check r r-vendor r-vendor-check r-check julia bindings-test bindings-fixtures sync \
         fuzz-build fuzz-seed fuzz fuzz-report fuzz-check fuzz-replay clean-fuzz \
         install submodules clean help
 
@@ -149,7 +151,7 @@ lint:
 	@$(PYTHON) -c 'import mypy' 2>/dev/null \
 	  || { echo "mypy not installed"; exit 1; }
 	$(PYTHON) -m ruff check --config $(PY_DIR)/pyproject.toml \
-	  $(PY_DIR) tools/check_editable.py
+	  $(PY_DIR) tools/check_editable.py tools/sync_chains.py
 	$(PYTHON) -m mypy --config-file $(PY_DIR)/pyproject.toml $(PY_DIR)/rumi
 
 # Component tests use an independent build directory.
@@ -252,6 +254,12 @@ docs:
 docs-examples:
 	$(PYTHON) tools/check_docs_examples.py $(DOCS_EXAMPLES_ARGS)
 
+chains: $(GEOZL)/core/CMakeLists.txt
+	$(PYTHON) tools/sync_chains.py
+
+chains-check: $(GEOZL)/core/CMakeLists.txt
+	$(PYTHON) tools/sync_chains.py --check
+
 r-vendor: $(GEOZL)/core/CMakeLists.txt $(KARU)/CMakeLists.txt
 	$(PYTHON) tools/sync_r_vendor.py
 
@@ -344,6 +352,8 @@ help:
 	@echo "make fuzz-replay replay the versioned and cached fuzz inputs"
 	@echo "make docs       render SPEC.md into a deployable copy of docs/"
 	@echo "make docs-examples run every Python, R and Julia example on the docs pages"
+	@echo "make chains     copy GeoZL's chains and codecs into the bindings"
+	@echo "make chains-check verify that the copied chains are current"
 	@echo "make r          build and install the standalone R source package"
 	@echo "make r-vendor   copy native sources into the R source package"
 	@echo "make r-vendor-check verify that the copied R sources are current"

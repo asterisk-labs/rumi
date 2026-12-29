@@ -14,6 +14,8 @@ from rumi._ffi import ffi, lib
 geozl = pytest.importorskip("geozl")
 torch = pytest.importorskip("torch")
 
+LANES = geozl.chain(geozl.Planar(), geozl.openzl.Zigzag(), geozl.Lanes())
+
 _CUDA = lib.RUMI_DEVICE_CUDA
 _METAL = lib.RUMI_DEVICE_METAL
 _CUDA_AVAILABLE = torch.cuda.is_available() and bool(lib.rumi_gpu_available(_CUDA))
@@ -52,11 +54,8 @@ def scenes(tmp_path_factory):
         table = rumi.frames(
             data, "b (row h) (col w) -> row col b (h w)", tile_size=32)
         for j, frame in enumerate(table):
-            recipe = ("id>entropy" if j % 3 == 0
-                      else "planar>zigzag>lanes")
-            graph = geozl.graph(
-                frame.data, recipe)
-            frame.compressed = geozl.compress(frame.data, graph=graph)
+            chain = geozl.chain(geozl.openzl.Entropy()) if j % 3 == 0 else LANES
+            frame.compressed = geozl.compress(frame.data, chain)
         path = directory / f"scene-{i}.rumi"
         header = rumi.write(path, table, **labels(table))
         out.append((path, header, data))
@@ -70,11 +69,7 @@ def mps_scene(tmp_path_factory):
     table = rumi.frames(
         data, "b (row h) (col w) -> row col b (h w)", tile_size=256)
     for frame in table:
-        frame.compressed = geozl.compress(
-            frame.data,
-            graph=geozl.graph(
-                frame.data, "planar>zigzag>lanes"),
-        )
+        frame.compressed = geozl.compress(frame.data, LANES)
     path = tmp_path_factory.mktemp("mps") / "scene.rumi"
     header = rumi.write(path, table, **labels(table))
     return path, header, data
@@ -282,6 +277,27 @@ def test_partial_read_writes_a_gpu_tensor(
     assert np.array_equal(result.cpu().numpy(), expected)
 
 
+@pytest.mark.parametrize(("device", "torch_type"), _TORCH_DEVICES)
+def test_wavelet_frames_read_as_on_the_cpu(tmp_path, device, torch_type):
+    y, x = np.mgrid[0:90, 0:120]
+    noise = np.random.default_rng(3).normal(0, 8, (3, 90, 120))
+    data = (2000 + 400 * np.sin(x / 9) * np.cos(y / 11) + noise).astype(np.uint16)
+    table = rumi.frames(
+        data, "b (row h) (col w) -> row col (b h w)", tile_size=64)
+    chain = geozl.chain(geozl.Wavelet([
+        geozl.Group([0, 1], rmse=5),
+        geozl.Group([2], rmse=5, predicted_by=[0]),
+    ]))
+    for frame in table:
+        frame.compressed = geozl.compress(frame.data, chain)
+    path = tmp_path / "wavelet.rumi"
+    header = rumi.write(path, table, **labels(table))
+
+    result = rumi.read(path, header, framework="torch", device=device)
+    assert result.device.type == torch_type
+    assert np.array_equal(result.cpu().numpy(), rumi.read(path, header))
+
+
 @pytest.mark.parametrize(("device_type", "device", "torch_type"), _DEVICES)
 def test_dlpack_framework_returns_a_gpu_array(
         scenes, device_type, device, torch_type):
@@ -340,8 +356,8 @@ def test_failed_read_leaves_the_decoder_usable(tmp_path, decode_backend):
         table = rumi.frames(
             data, "b (row h) (col w) -> row col b (h w)", tile_size=256)
         for frame in table:
-            graph = geozl.graph(frame.data, "planar>zigzag>pfor")
-            frame.compressed = geozl.compress(frame.data, graph=graph)
+            frame.compressed = geozl.compress(
+                frame.data, geozl.chain(geozl.Planar(), geozl.openzl.Zigzag(), geozl.Pfor()))
         path = tmp_path / f"scene-{i}.rumi"
         header = rumi.write(path, table, **labels(table))
         images.append(data)

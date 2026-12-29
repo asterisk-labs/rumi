@@ -10,6 +10,8 @@ import rumi
 
 geozl = pytest.importorskip("geozl")
 
+CHAIN = geozl.chain(geozl.openzl.Zstd())
+
 PATTERN = "b (row h) (col w) -> row col (b h w)"
 UTC = dt.UTC
 
@@ -18,8 +20,7 @@ def write(tmp_path, name, time):
     data = np.arange(2 * 32 * 32, dtype=np.uint16).reshape(2, 32, 32)
     tf = rumi.frames(data, PATTERN, 16)
     for f in tf:
-        f.compressed = geozl.compress(
-            f.data, graph=geozl.graph(f.data, "planar>zigzag>zstd"))
+        f.compressed = geozl.compress(f.data, CHAIN)
     path = tmp_path / f"{name}.rumi"
     rumi.write(path, tf, bands=["red", "nir"], time=time)
     return str(path)
@@ -42,8 +43,7 @@ def write_steps(tmp_path, time):
     data = np.arange(2 * 16 * 16, dtype=np.uint8).reshape(2, 1, 16, 16)
     tf = rumi.frames(data, "t b (row h) (col w) -> row col t b (h w)", 16)
     for frame in tf:
-        frame.compressed = geozl.compress(
-            frame.data, graph=geozl.graph(frame.data, "id>zstd"))
+        frame.compressed = geozl.compress(frame.data, CHAIN)
     path = tmp_path / "steps.rumi"
     rumi.write(path, tf, bands=["red"], time=time)
     return path
@@ -81,8 +81,7 @@ def test_a_second_scale_axis_has_one_python_type(tmp_path):
     tf = rumi.frames(
         data, "t b (row h) (col w) -> row col t b (h w)", 16)
     for frame in tf:
-        frame.compressed = geozl.compress(
-            frame.data, graph=geozl.graph(frame.data, "id>zstd"))
+        frame.compressed = geozl.compress(frame.data, CHAIN)
     path = tmp_path / "mixed-clock.rumi"
     rumi.write(path, tf, bands=["red"], time=["2024-08-25", "2024-08-26T01:00:00Z"])
     assert rumi.info(source=path).time == [

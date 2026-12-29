@@ -14,19 +14,15 @@ from _labels import labels
 
 geozl = pytest.importorskip("geozl")
 
-GRAPH = "planar>zigzag>zstd"
+CHAIN = geozl.chain(geozl.Planar(), geozl.openzl.Zigzag(), geozl.openzl.Zstd())
 PATTERN = "b (row h) (col w) -> row col b (h w)"
 TILE = 32
 
 
 def _write(path, data, pattern=PATTERN):
     tf = rumi.frames(data, pattern, TILE)
-    graphs = {}
     for frame in tf:
-        graph = graphs.get(frame.data.shape)
-        if graph is None:
-            graph = graphs[frame.data.shape] = geozl.graph(frame.data, GRAPH)
-        frame.compressed = geozl.compress(frame.data, graph=graph)
+        frame.compressed = geozl.compress(frame.data, CHAIN)
     return path, rumi.write(path, tf, **labels(tf))
 
 

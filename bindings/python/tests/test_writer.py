@@ -510,8 +510,7 @@ def test_nominal_tile_larger_than_image_round_trips(tmp_path):
     data = np.arange(3 * 64 * 64, dtype=np.uint16).reshape(3, 64, 64)
     table = rumi.frames(data, CELL, tile_size=16384)
     for frame in table:
-        graph = geozl.graph(frame.data, "planar>zigzag>zstd")
-        frame.compressed = geozl.compress(frame.data, graph=graph)
+        frame.compressed = geozl.compress(frame.data, geozl.chain(geozl.openzl.Zstd()))
 
     path = tmp_path / "clipped.rumi"
     header = rumi.write(path, table, **labels(table))
@@ -640,7 +639,7 @@ def test_a_boolean_mask_uses_the_bool_dtype(tmp_path):
     assert tf.dtype == np.dtype(bool)
     for f in tf:
         buf = f.data.view(np.uint8)
-        f.compressed = geozl.compress(buf, graph=geozl.graph(buf, "planar>zigzag>zstd"))
+        f.compressed = geozl.compress(buf, geozl.chain(geozl.openzl.Zstd()))
     path = tmp_path / "mask.rumi"
     header = rumi.write(path, tf, **labels(tf))
 

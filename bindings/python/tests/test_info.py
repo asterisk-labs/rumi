@@ -10,6 +10,8 @@ import rumi
 
 geozl = pytest.importorskip("geozl")
 
+CHAIN = geozl.chain(geozl.Planar(), geozl.openzl.Zigzag(), geozl.openzl.Zstd())
+
 TRANSFORM = (10.0, 0.0, 300000.0, 0.0, -10.0, 8100000.0)
 
 
@@ -18,8 +20,7 @@ def stored(tmp_path, name="scene", width=32):
     table = rumi.frames(
         data, "b (row h) (col w) -> row col (b h w)", tile_size=16)
     for frame in table:
-        graph = geozl.graph(frame.data, "planar>zigzag>zstd")
-        frame.compressed = geozl.compress(frame.data, graph=graph)
+        frame.compressed = geozl.compress(frame.data, CHAIN)
     path = tmp_path / f"{name}.rumi"
     return path, rumi.write(path, table, bands=["red", "nir"], time=["2024-08-25"],
                             transform=TRANSFORM, crs=32718)
@@ -64,9 +65,8 @@ def many_frames(tmp_path):
     data = np.zeros((1, 640, 800), dtype=np.uint16)
     table = rumi.frames(
         data, "b (row h) (col w) -> row col b (h w)", tile_size=16)
-    graph = geozl.graph(table[0].data, "planar>zigzag>zstd")
     for frame in table:
-        frame.compressed = geozl.compress(frame.data, graph=graph)
+        frame.compressed = geozl.compress(frame.data, CHAIN)
     path = tmp_path / "many.rumi"
     return path, rumi.write(path, table, bands=["red"], time=["2024-08-25"])
 

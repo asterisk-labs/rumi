@@ -289,23 +289,75 @@ void rumi_dlpack_capsule_api(rumi_capsule_is_valid_fn is_valid,
 
 void rumi_dlpack_capsule_destructor(void* capsule);
 
-typedef struct rumi_geozl_graph rumi_geozl_graph;
+typedef enum {
+    RUMI_GEOZL_NODATA       = 0,
+    RUMI_GEOZL_QUANT_LINEAR = 1,
+    RUMI_GEOZL_QUANT_LOG    = 2,
+    RUMI_GEOZL_QUANT_SQRT   = 3,
+    RUMI_GEOZL_DELTA        = 4,
+    RUMI_GEOZL_PLANAR       = 5,
+    RUMI_GEOZL_MED          = 6,
+    RUMI_GEOZL_AVERAGE      = 7,
+    RUMI_GEOZL_WP_STATIC    = 8,
+    RUMI_GEOZL_CATEGORICAL  = 9,
+    RUMI_GEOZL_SPARSE       = 10,
+    RUMI_GEOZL_PFOR         = 11,
+    RUMI_GEOZL_LANES        = 12,
+    RUMI_GEOZL_WAVELET      = 13,
+
+    RUMI_OPENZL_ZIGZAG               = 100,
+    RUMI_OPENZL_DELTA_INT            = 101,
+    RUMI_OPENZL_DIVIDE_BY            = 102,
+    RUMI_OPENZL_RANGE_PACK           = 103,
+    RUMI_OPENZL_TRANSPOSE_SPLIT      = 104,
+    RUMI_OPENZL_TOKENIZE_NUMERIC     = 105,
+    RUMI_OPENZL_FLOAT16_DECONSTRUCT  = 106,
+    RUMI_OPENZL_BFLOAT16_DECONSTRUCT = 107,
+    RUMI_OPENZL_FLOAT32_DECONSTRUCT  = 108,
+    RUMI_OPENZL_ENTROPY              = 109,
+    RUMI_OPENZL_HUFFMAN              = 110,
+    RUMI_OPENZL_FSE                  = 111,
+    RUMI_OPENZL_ZSTD                 = 112,
+    RUMI_OPENZL_FIELD_LZ             = 113,
+    RUMI_OPENZL_BITPACK              = 114,
+    RUMI_OPENZL_FLATPACK             = 115,
+    RUMI_OPENZL_CONSTANT             = 116,
+    RUMI_OPENZL_COMPRESS             = 117,
+    RUMI_OPENZL_STORE                = 118
+} rumi_geozl_kind;
+
+typedef struct {
+    unsigned char numPlanes;
+    unsigned char planes[8];
+    unsigned char predictedBy;
+    double        rmse;
+} rumi_geozl_group;
+
+typedef struct {
+    int      kind;
+    int      axis;
+    double   error;
+    double   a;
+    double   b;
+    uint64_t nodata;
+    uint64_t divisor;
+    int      level;
+    int      sort;
+    size_t   numGroups;
+    rumi_geozl_group groups[8];
+} rumi_geozl_codec;
 
 rumi_status
-rumi_geozl_graph_open(const char* method, rumi_dtype dtype,
-                      const void* raster, size_t n_bytes,
-                      uint32_t width, uint32_t planes,
-                      const char* error, const void* nodata,
-                      rumi_geozl_graph** out);
+rumi_geozl_chain_check(const rumi_geozl_codec* chain, size_t length);
 
 rumi_status
-rumi_geozl_compress(rumi_geozl_graph* graph, rumi_dtype dtype,
-                    const void* tile, size_t n_bytes,
+rumi_geozl_product(const char* name, double rmse, rumi_geozl_codec* out);
+
+rumi_status
+rumi_geozl_compress(const rumi_geozl_codec* chain, size_t length,
+                    rumi_dtype dtype, const size_t* shape, size_t ndim,
+                    const void* tile,
                     unsigned char** out_frame, size_t* out_size);
-
-const char* rumi_geozl_graph_error(const rumi_geozl_graph* graph);
-
-void rumi_geozl_graph_close(rumi_geozl_graph* graph);
 
 typedef struct {
     uint32_t      image_width;

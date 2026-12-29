@@ -7,6 +7,8 @@ from _labels import labels
 
 geozl = pytest.importorskip("geozl")
 
+CHAIN = geozl.chain(geozl.Planar(), geozl.openzl.Zigzag(), geozl.openzl.Zstd())
+
 T, B, Y, X = 4, 3, 40, 40
 TILE = 16
 ACROSS = DOWN = 3  # ceil(40 / 16)
@@ -32,8 +34,7 @@ def store(tmp_path, name, arr=None, tile=TILE, time=None, stem=None):
     pattern = LAYOUTS[name][0] if name in LAYOUTS else name
     tf = rumi.frames(cube() if arr is None else arr, pattern, tile)
     for f in tf:
-        f.compressed = geozl.compress(
-            f.data, graph=geozl.graph(f.data, "planar>zigzag>zstd"))
+        f.compressed = geozl.compress(f.data, CHAIN)
     stem = stem or name.replace(" ", "_")[:40]
     given = labels(tf) if time is None else {**labels(tf), "time": time}
     path = tmp_path / f"{stem}.rumi"

@@ -12,7 +12,7 @@ import geozl
 from rumi._ffi import API_VERSION, lib
 
 samples = np.arange(16, dtype=np.uint16).reshape(4, 4)
-geozl.graph(samples, "planar>zigzag>zstd")
+geozl.compress(samples, geozl.chain(geozl.openzl.Zstd()))
 assert lib.rumi_api_version() == API_VERSION
 """
     result = subprocess.run(

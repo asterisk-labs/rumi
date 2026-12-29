@@ -864,11 +864,9 @@ def test_pixels_survive_the_round_trip(tmp_path):
     rng = np.random.default_rng(0)
     data = rng.integers(0, 3000, (3, 100, 130)).astype(np.uint16)
     tf = rumi.frames(data, "b (row h) (col w) -> row col b (h w)", 32)
-    graphs = {}
+    chain = geozl.chain(geozl.Planar(), geozl.openzl.Zigzag(), geozl.openzl.Entropy())
     for t in tf:
-        g = graphs.setdefault(t.data.shape,
-                              geozl.graph(t.data, "planar>zigzag>entropy"))
-        t.compressed = geozl.compress(t.data, graph=g)
+        t.compressed = geozl.compress(t.data, chain)
     path = tmp_path / "a.rumi"
     header = rumi.write(path, tf, **labels(tf), transform=NORTH_UP, crs=UTM18S)
     assert np.array_equal(rumi.read(path, header), data)
@@ -1230,7 +1228,7 @@ def test_a_decoded_bool_frame_contains_only_zero_or_one(tmp_path):
         buf = np.ones((16, 16), np.uint8)
         if bad is not None:
             buf.flat[bad] = 0x03
-        payload = geozl.compress(buf, graph=geozl.graph(buf, "planar>zigzag>zstd"))
+        payload = geozl.compress(buf, geozl.chain(geozl.openzl.Zstd()))
         entries = spec_entries(16, 16, 16, 1, [payload], bits=1, fmt=1,
                                unit=0, time=1)
         path = tmp_path / f"{bad}.rumi"
@@ -1251,7 +1249,7 @@ def test_every_registered_dtype_reaches_torch_exactly(tmp_path, dtype):
     torch = pytest.importorskip("torch")
     raw = np.zeros((1, 16 * dtype.itemsize // dtype.component_size),
                    dtype=f"u{dtype.component_size}")
-    payload = geozl.compress(raw, graph=geozl.graph(raw, "id>zstd"))
+    payload = geozl.compress(raw, geozl.chain(geozl.openzl.Zstd()))
     entries = spec_entries(4, 4, 4, 1, [payload], bits=dtype.bits,
                            fmt=dtype.sample_format, unit=0, time=1)
     path = tmp_path / f"{dtype.name}.rumi"
@@ -1280,8 +1278,7 @@ def make_dtype_file(tmp_path, dtype, name=None):
     rng = np.random.default_rng(7)
     raw = rng.integers(0, 256, 16 * dtype.itemsize, dtype=np.uint8)
     components = raw.view(f"u{dtype.component_size}").reshape(1, -1)
-    payload = geozl.compress(
-        components, graph=geozl.graph(components, "id>zstd"))
+    payload = geozl.compress(components, geozl.chain(geozl.openzl.Zstd()))
     entries = spec_entries(4, 4, 4, 1, [payload], bits=dtype.bits,
                            fmt=dtype.sample_format, unit=0, time=1)
     path = tmp_path / f"{name or dtype.name}.rumi"
@@ -1421,7 +1418,7 @@ def make_zero_dtype_file(tmp_path, dtype, name):
     geozl = pytest.importorskip("geozl")
     raw = np.zeros((1, 16 * dtype.itemsize // dtype.component_size),
                    dtype=f"u{dtype.component_size}")
-    payload = geozl.compress(raw, graph=geozl.graph(raw, "id>zstd"))
+    payload = geozl.compress(raw, geozl.chain(geozl.openzl.Zstd()))
     entries = spec_entries(4, 4, 4, 1, [payload], bits=dtype.bits,
                            fmt=dtype.sample_format, unit=0, time=1)
     path = tmp_path / f"{name}-{dtype.name}.rumi"
@@ -1475,7 +1472,7 @@ def test_a_complex_frame_may_decode_as_its_components(tmp_path, dtype, component
     tf = rumi.frames(data, pattern, 16)
     for t in tf:
         parts = t.data.view(component)
-        t.compressed = geozl.compress(parts, graph=geozl.graph(parts, "planar>zigzag>zstd"))
+        t.compressed = geozl.compress(parts, geozl.chain(geozl.openzl.Zstd()))
     path = tmp_path / "complex.rumi"
     header = rumi.write(path, tf, **labels(tf))
 
@@ -1497,7 +1494,7 @@ def test_a_frame_of_another_width_is_refused(tmp_path, dtype, view, widths):
     tf = rumi.frames(data, "b (row h) (col w) -> row col (b h w)", 16)
     for t in tf:
         raw = t.data.view(view)
-        t.compressed = geozl.compress(raw, graph=geozl.graph(raw, "id>zstd"))
+        t.compressed = geozl.compress(raw, geozl.chain(geozl.openzl.Zstd()))
     path = tmp_path / "wide.rumi"
     header = rumi.write(path, tf, **labels(tf))
     with pytest.raises(OSError, match=f"expected numeric width {widths}, size"):
@@ -1523,7 +1520,7 @@ def test_an_undefined_crs_carries_the_matrix_the_spec_fixes(tmp_path):
 def test_a_bool_window_reads_like_any_other(tmp_path):
     geozl = pytest.importorskip("geozl")
     src = (np.arange(32 * 32, dtype=np.uint8) & 1).reshape(32, 32)
-    payloads = [geozl.compress(t, graph=geozl.graph(t, "planar>zigzag>zstd"))
+    payloads = [geozl.compress(t, geozl.chain(geozl.openzl.Zstd()))
                 for t in (np.ascontiguousarray(src[r * 16:(r + 1) * 16,
                                                    c * 16:(c + 1) * 16])
                           for r in range(2) for c in range(2))]
@@ -1563,7 +1560,7 @@ def test_a_bool_batch_reads_through_dlpack(tmp_path):
     paths, headers, want = [], [], []
     for i in range(3):
         buf = np.full((16, 16), i % 2, np.uint8)
-        payload = geozl.compress(buf, graph=geozl.graph(buf, "planar>zigzag>zstd"))
+        payload = geozl.compress(buf, geozl.chain(geozl.openzl.Zstd()))
         entries = spec_entries(16, 16, 16, 1, [payload], bits=1, fmt=1,
                                unit=0, time=1)
         path = tmp_path / f"bool{i}.rumi"

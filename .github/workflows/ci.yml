@@ -337,6 +337,9 @@ jobs:
       - name: Check release metadata
         if: matrix.python == '3.12'
         run: python tools/check_release.py
+      - name: Check that the bindings have the chains of GeoZL
+        if: matrix.python == '3.12'
+        run: python tools/sync_chains.py --check
       - name: Check GeoZL and Karu are their latest releases
         if: matrix.python == '3.12'
         run: python tools/check_dependencies.py

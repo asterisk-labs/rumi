@@ -135,16 +135,14 @@ void rumi_dlpack_legacy_free(DLManagedTensor* t);
 void rumi_dlpack_capsule_api(rumi_capsule_is_valid_fn is_valid,
                              rumi_capsule_pointer_fn pointer);
 void rumi_dlpack_capsule_destructor(void* capsule);
-rumi_status rumi_geozl_graph_open(const char* method, rumi_dtype dtype,
-                                  const void* raster, size_t n_bytes,
-                                  uint32_t width, uint32_t planes,
-                                  const char* error, const void* nodata,
-                                  rumi_geozl_graph** out);
-rumi_status rumi_geozl_compress(rumi_geozl_graph* graph, rumi_dtype dtype,
-                                const void* tile, size_t n_bytes,
+rumi_status rumi_geozl_chain_check(const rumi_geozl_codec* chain,
+                                   size_t length);
+rumi_status rumi_geozl_product(const char* name, double rmse,
+                               rumi_geozl_codec* out);
+rumi_status rumi_geozl_compress(const rumi_geozl_codec* chain, size_t length,
+                                rumi_dtype dtype, const size_t* shape,
+                                size_t ndim, const void* tile,
                                 unsigned char** out_frame, size_t* out_size);
-const char* rumi_geozl_graph_error(const rumi_geozl_graph* graph);
-void rumi_geozl_graph_close(rumi_geozl_graph* graph);
 rumi_status rumi_write(const char* path, const rumi_write_desc* desc,
                        const unsigned char* const* frames,
                        const size_t* sizes, size_t frame_count,
@@ -195,6 +193,32 @@ typedef struct { uint64_t offset; uint64_t length; } rumi_range;
 typedef struct {
     rumi_source* source; const rumi_spec* spec; int y_off; int x_off;
 } rumi_read_item;
+typedef enum {
+    RUMI_GEOZL_NODATA = 0, RUMI_GEOZL_QUANT_LINEAR = 1,
+    RUMI_GEOZL_QUANT_LOG = 2, RUMI_GEOZL_QUANT_SQRT = 3,
+    RUMI_GEOZL_DELTA = 4, RUMI_GEOZL_PLANAR = 5, RUMI_GEOZL_MED = 6,
+    RUMI_GEOZL_AVERAGE = 7, RUMI_GEOZL_WP_STATIC = 8,
+    RUMI_GEOZL_CATEGORICAL = 9, RUMI_GEOZL_SPARSE = 10, RUMI_GEOZL_PFOR = 11,
+    RUMI_GEOZL_LANES = 12, RUMI_GEOZL_WAVELET = 13, RUMI_OPENZL_ZIGZAG = 100,
+    RUMI_OPENZL_DELTA_INT = 101, RUMI_OPENZL_DIVIDE_BY = 102,
+    RUMI_OPENZL_RANGE_PACK = 103, RUMI_OPENZL_TRANSPOSE_SPLIT = 104,
+    RUMI_OPENZL_TOKENIZE_NUMERIC = 105, RUMI_OPENZL_FLOAT16_DECONSTRUCT = 106,
+    RUMI_OPENZL_BFLOAT16_DECONSTRUCT = 107,
+    RUMI_OPENZL_FLOAT32_DECONSTRUCT = 108, RUMI_OPENZL_ENTROPY = 109,
+    RUMI_OPENZL_HUFFMAN = 110, RUMI_OPENZL_FSE = 111, RUMI_OPENZL_ZSTD = 112,
+    RUMI_OPENZL_FIELD_LZ = 113, RUMI_OPENZL_BITPACK = 114,
+    RUMI_OPENZL_FLATPACK = 115, RUMI_OPENZL_CONSTANT = 116,
+    RUMI_OPENZL_COMPRESS = 117, RUMI_OPENZL_STORE = 118
+} rumi_geozl_kind;
+typedef struct {
+    unsigned char numPlanes; unsigned char planes[8];
+    unsigned char predictedBy; double rmse;
+} rumi_geozl_group;
+typedef struct {
+    int kind; int axis; double error; double a; double b; uint64_t nodata;
+    uint64_t divisor; int level; int sort; size_t numGroups;
+    rumi_geozl_group groups[8];
+} rumi_geozl_codec;
 typedef struct {
     uint32_t image_width; uint32_t image_length; uint32_t time_count;
     uint16_t tile_size;
@@ -327,7 +351,7 @@ def test_cdef_public_types_match_the_header():
 
 def test_public_c_api_matches_the_recorded_signatures(c_declarations):
     baseline = _declarations(_PUBLIC_API)
-    assert len(baseline) == 54
+    assert len(baseline) == 53
     drift = []
     for name, signature in baseline.items():
         current = c_declarations.get(name)
@@ -339,7 +363,7 @@ def test_public_c_api_matches_the_recorded_signatures(c_declarations):
 def test_public_c_types_match_the_recorded_layouts():
     baseline = _typedef_blocks(_PUBLIC_TYPES)
     current = _typedef_blocks(_HEADER.read_text())
-    assert len(baseline) == 8
+    assert len(baseline) == 11
     drift = [
         f"{name}: expected {signature}, found {current.get(name)}"
         for name, signature in baseline.items()
@@ -411,17 +435,31 @@ def test_check_samples_rejects_invalid_dtype_values(dtype):
 
 
 @pytest.mark.parametrize("dtype", [257, 280, -1])
-def test_geozl_graph_open_rejects_invalid_dtype_values(dtype):
+def test_geozl_compress_rejects_invalid_dtype_values(dtype):
     from rumi._ffi import ffi, lib
 
-    tile = ffi.new("unsigned char[]", 16)
-    graph = ffi.new("rumi_geozl_graph**")
-    status = lib.rumi_geozl_graph_open(
-        b"planar>zigzag>zstd", dtype, tile, 16, 16, 1, ffi.NULL, ffi.NULL, graph
-    )
+    chain = ffi.new("rumi_geozl_codec*", {"kind": lib.RUMI_OPENZL_ZSTD})
+    frame, size = ffi.new("unsigned char**"), ffi.new("size_t*")
+    status = lib.rumi_geozl_compress(
+        chain, 1, dtype, ffi.new("size_t[]", [4, 4]), 2,
+        ffi.new("unsigned char[]", 16), frame, size)
     assert status == lib.RUMI_ERR_INVALID
     assert ffi.string(lib.rumi_last_error()) == b"unknown dtype"
-    assert graph[0] == ffi.NULL
+    assert frame[0] == ffi.NULL
+
+
+def test_the_copied_codecs_have_the_numbers_of_the_header():
+    from rumi._ffi import ffi
+    from rumi.geozl._chain import CODECS
+
+    names = ffi.typeof("rumi_geozl_kind").elements
+    ours = {codec._kind: codec._name() for codec in CODECS}
+    assert sorted(ours) == sorted(names)
+    for kind, name in ours.items():
+        prefix = "RUMI_OPENZL_" if name.startswith("openzl.") else "RUMI_GEOZL_"
+        assert names[kind].startswith(prefix)
+        short = names[kind].removeprefix(prefix).replace("_", "").lower()
+        assert short == name.removeprefix("openzl.").lower()
 
 
 def test_dtype_codes_match_the_torch_dlpack_registry():
