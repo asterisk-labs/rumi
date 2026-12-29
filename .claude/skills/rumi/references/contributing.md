@@ -31,7 +31,7 @@ core/
   src/error.cpp                  error messages of any length
   src/builder.cpp                file indexing: IFD, trailer, header rebuild
   src/write.cpp                  the writer
-  src/geozl.cpp                  GeoZL graphs behind rumi_geozl_*, with dtype, error and nodata
+  src/geozl.cpp                  the GeoZL chains behind rumi_geozl_*
   src/geokeys.cpp                georeferencing
   src/trailer.cpp                band texts and time, after the frames
   src/read.cpp src/plan.cpp      selections, planning, decode tasks and frame checks
@@ -45,7 +45,7 @@ bindings/python/
   rumi/_dlpack.py _framework.py  DLPack lifetime and framework consumers
   rumi/_read.py _config.py       read orchestration and process configuration
   rumi/_frames.py _pattern.py _write.py _info.py _time.py _dtype.py _repr.py
-  rumi/geozl.py                  the public rumi.geozl submodule over rumi_geozl_*
+  rumi/geozl/                    the public rumi.geozl submodule over rumi_geozl_*
   rumi/_lib/                     staged librumi (ignored by git)
   tests/                         pytest suites
   pyproject.toml hatch_build.py check_wheel.py
@@ -55,6 +55,7 @@ deck/ img/                       slide deck and SVG figures, mounted under the s
 examples/rumi-vs-geotiff.ipynb   GeoTIFF decompress comparison notebook
 tools/                           build_docs.py check_release.py check_editable.py make_fuzz_seeds.py
                                  gen_epsg_kinds.py benchmark_dataloader.py build_static_curl.sh
+                                 sync_chains.py sync_r_vendor.py
 extern/geozl extern/karu         submodules; GeoZL brings OpenZL
 licenses/ NOTICE                 third-party notices shipped with wheels
 VERSION CHANGELOG.md SPEC.md COMPATIBILITY.md SECURITY.md
@@ -103,6 +104,8 @@ make ctest       # C++ component tests in core/build-tests
 | `make docs` | render `SPEC.md` into a deployable copy of `docs/` in `_site/` |
 | `make install` | `cmake --install` into `PREFIX` |
 | `make sync` | validate `VERSION` and update R, Julia and JavaScript manifests |
+| `make chains` | copy GeoZL's chain classes from the submodule into the Python, R and Julia bindings |
+| `make r-vendor` | copy the native sources into the R package |
 | `make clean` | remove builds, caches, staged libraries and fuzz output |
 
 ## 4. Test suites and what they guard
@@ -166,9 +169,10 @@ cmake --build core/build-asan && ctest --test-dir core/build-asan --output-on-fa
 - **EPSG table:** `python tools/gen_epsg_kinds.py > core/include/rumi/epsg_kinds.def`
   (needs pyproj).
 - **GeoZL update:** move `extern/geozl` to the release tag, update `NOTICE` and
-  `CHANGELOG.md`, run `make r-vendor` and `make bindings-fixtures` so the R and Julia
-  byte checks compare against the new GeoZL, then run `python tools/check_release.py`
-  and the full suite.
+  `CHANGELOG.md`, run `make chains`, `make r-vendor` and `make bindings-fixtures` so the
+  bindings have the new codecs and the R and Julia byte checks compare against the new
+  GeoZL, then run `python tools/check_release.py` and the full suite. A new codec also
+  needs its constant in `rumi.h`; `core/src/geozl.cpp` fails to compile when one differs.
 - **Karu update:** move `extern/karu`, update `NOTICE` (`Karu X.Y.Z`),
   `licenses/LICENSE.Karu` if it changed, and `CHANGELOG.md`.
 - **Format change:** follow `compatibility.md` section 4.

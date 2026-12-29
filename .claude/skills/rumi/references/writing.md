@@ -1,15 +1,15 @@
 # Writing
 
-Sources: `bindings/python/rumi/_write.py`, `geozl.py` and `_time.py`,
+Sources: `bindings/python/rumi/_write.py`, `geozl/` and `_time.py`,
 `core/src/write.cpp`, `core/src/geozl.cpp`, `core/src/trailer.cpp`,
 `core/src/geokeys.cpp`, and the Georeferencing, Trailer and Header blob sections of
-`SPEC.md`. Examples describe rumi 0.37.0, whose `rumi.geozl` links GeoZL 0.38.0.
+`SPEC.md`. Examples describe rumi 0.37.0, whose `rumi.geozl` links GeoZL 0.40.0.
 
 ## Contents
 
 1. The pipeline
 2. Compressing frames with GeoZL
-3. GeoZL geometry per layout
+3. Which neighbour a codec looks at
 4. Lossy and NoData frames
 5. What a payload must decode to
 6. Band texts and time
@@ -24,68 +24,69 @@ array --rumi.frames--> FrameTable --you compress--> payloads --rumi.write--> hea
 ```
 
 Rumi checks structure (frame count, shapes, dtype, boolean values, band text, time and
-CRS rules) and never decodes a payload. Compression, recipe choice and lossy bounds
-belong to the caller, usually through `rumi.geozl`.
-R has `rumi_geozl_graph` and `rumi_geozl_compress`, and Julia `Rumi.GeoZL`.
+CRS rules) and never decodes a payload. Compression, the choice of codecs and lossy
+bounds belong to the caller, usually through `rumi.geozl`.
+R has `rumi_geozl_chain` and `rumi_geozl_compress`, and Julia `Rumi.GeoZL`.
 
 ## 2. Compressing frames with GeoZL
 
 ```python
 import rumi
+from rumi import geozl
 
 frames = rumi.frames(image, "b (row h) (col w) -> row col (b h w)", tile_size=256)
-graphs = {}
+chain = geozl.chain(geozl.Planar(), geozl.openzl.Zigzag(), geozl.openzl.Zstd())
 for frame in frames:
-    graph = graphs.get(frame.shape)
-    if graph is None:
-        graph = graphs[frame.shape] = rumi.geozl.graph(frame.data, "planar>zigzag>zstd")
-    frame.compressed = rumi.geozl.compress(frame.data, graph=graph)
+    frame.compressed = geozl.compress(frame.data, chain)
 
 header = rumi.write("scene.rumi", frames, bands=bands, time=["2026-01-01"])
 ```
 
-- A graph built per frame (as in `SKILL.md`) and a graph cached per `frame.shape` write
-  identical bytes for lossless recipes, and building a graph is cheap. Use either.
-- Never share one graph across shapes. A graph fixes the row width, so an edge frame
-  compressed with the first frame's graph stays lossless but is predicted with the wrong
-  rows (148,446 bytes instead of 142,901 in one test).
-- Choose recipes with `geozl.profile(frame.data, ...)` from the `geozl` package on
-  interior frames that represent the product, with the `width`, `planes`, `error` and
-  `nodata` you will build with. It writes the frames `rumi.geozl` writes for the same
-  GeoZL version.
-- Every frame carries its own graph, so recipes may differ per frame. With tile frames a
-  mask band can use its own recipe:
-  `recipe = "id>categorical" if frame.band == 3 else "planar>zigzag>zstd"`.
+- A chain lists the codecs that a tile goes through, in order, and the last one stores it.
+  It holds no state and does not depend on a tile, so build it once for every frame,
+  clipped ones too, and share it between threads.
+- Choose a chain with `geozl.profile(frame.data)` from the `geozl` package on interior
+  frames that represent the product. It writes the frames `rumi.geozl` writes for the
+  same GeoZL version. A chain of that package goes with its own `geozl.compress`, and
+  `rumi.geozl.compress` refuses it.
+- Every frame says which codecs made it, so chains may differ per frame. With tile frames
+  a mask band can use its own,
+  `chain = mask if frame.band == 3 else image`, with
+  `mask = geozl.chain(geozl.Categorical())`.
+- `Pfor()` or `Lanes()` at the end, alone or after `Planar()` and `openzl.Zigzag()`, makes
+  frames that a GPU can decode if the samples have 1 or 2 bytes. `Lanes()` takes 4 too
+  (`reading.md`).
 
-## 3. GeoZL geometry per layout
+## 3. Which neighbour a codec looks at
 
-`rumi.geozl.graph` infers `width=shape[-1]` and `planes=shape[0]` for arrays of three or more
-dimensions (1 plane otherwise). Planes restart the spatial predictors; `width` is the
-row length they predict over.
+`Planar()`, `Med()`, `Average()` and `WpStatic()` predict each sample from the one before
+it along the last axis and the one before it along `axis`, which is -2 by default.
+`Delta()` takes only one of them, along the last axis by default. `axis` counts the axes
+of `frame.data`, so its meaning follows the layout.
 
-| Layout | `frame.data` | GeoZL default | Advice |
-| --- | --- | --- | --- |
-| `h w` | `(h, w)` | width `w`, 1 plane | keep |
-| `b h w`, `t h w` | `(B, h, w)` | width `w`, `B` planes | keep |
-| `h w b`, `h w t` | `(h, w, B)` | width `B`, `h` planes: rows are pixel spectra | profile against `width=w * B, planes=1` |
-| `b t h w`, `t b h w` | `(B, T, h, w)` | width `w`, `B` planes: rows cross the inner axis | pass `planes=shape[0] * shape[1]` |
-| `b h w t`, `t h w b` | `(B, h, w, T)` | width `T`, `B` planes | profile explicit settings |
-| `h w b t`, `h w t b` | `(h, w, B, T)` | width `T`, `h` planes | profile explicit settings |
+| Layout | `frame.data` | Last axis | Default `axis=-2` | Others to try |
+| --- | --- | --- | --- | --- |
+| `h w` | `(h, w)` | pixel on the left | row above | |
+| `b h w`, `t h w` | `(B, h, w)` | pixel on the left | row above | `axis=0`, the band or step before |
+| `h w b`, `h w t` | `(h, w, B)` | band or step before | pixel on the left | `axis=0`, the row above |
+| `b t h w`, `t b h w` | `(B, T, h, w)` | pixel on the left | row above | `axis=0` and `axis=1` |
+| `b h w t`, `t h w b` | `(B, h, w, T)` | inner band or step before | pixel on the left | `axis=1`, the row above |
+| `h w b t`, `h w t b` | `(h, w, B, T)` | inner band or step before | outer one before | `axis=0` and `axis=1`, the row above and the pixel on the left |
 
-On smooth synthetic data the choices above differed by less than 3 percent; real
-products differ more, so profile.
+`profile` tries the default and `axis=0`. In interleaved layouts try `Delta(axis=0)` and
+`Delta(axis=1)` too, which look at the same band of another pixel.
 
 ## 4. Lossy and NoData frames
 
-- `error=` bounds hold per frame. A `(6, 600, 520)` product written as `b h w` frames
-  with `rumi.geozl.graph(frame.data, recipe, error=4)` read back with a worst error of 4.
-- A graph built from the frame it compresses cannot see values outside its own domain.
-  A lossy graph shared by several frames must be built from data spanning all of them,
-  with explicit `width` and `planes`; otherwise GeoZL refuses later frames
-  (`build the graph from the full product`).
-- NaN handling is decided when the graph is built. A per-frame graph with `nodata=None`
-  turns on NaN mode for frames that contain NaN; a shared graph needs
-  `nodata=float("nan")`.
+- `QuantLinear(4)` keeps every sample within 4 of its value, `QuantLog("1%")` within 1 % of
+  it, and `QuantSqrt` follows the noise of a sensor. They go first in the chain, or right
+  after `Nodata`. A `(6, 600, 520)` product written as `b h w` frames with
+  `QuantLinear(4)` read back with a worst error of 4.
+- A quantizer reads each frame to choose its steps, so one chain serves the whole product.
+- `Nodata(-9999)` goes first. Its samples come back exactly and stay out of the error. NaN
+  needs no `Nodata` before a quantizer, and an infinity is refused unless `Nodata` marks it.
+- `Wavelet` and `EcL1C`, `EcL2A`, `EcLandsatL1` and `EcLandsatL2` compress all the bands of
+  a satellite image in one `b h w` frame, within the root mean square error given as `rmse`.
 - Rumi stores no NoData value, scale or offset. Keep them in the catalog, or as integer
   GeoZL coefficients inside each frame, which only the `geozl` package writes
   (`geozl.compress(..., coeffs=[[10000, 0]])`); Rumi carries them without reading them.
@@ -232,29 +233,21 @@ rumi.write("scene.rumi", frames, bands=bands, time=time,
 - There is no streaming or append writer. The input array, every frame array and every
   payload live in memory until `write`. Split products larger than memory into several
   files.
-- `rumi.geozl` releases the GIL, so threads compress in parallel. Threads may share a
-  graph, but its compress calls take turns, so give each thread its own:
+- `rumi.geozl` releases the GIL, so threads compress in parallel and share one chain:
 
 ```python
-import threading
 from concurrent.futures import ThreadPoolExecutor
 
-local = threading.local()
-
-def compress(i):
-    frame = frames[i]
-    graphs = local.__dict__.setdefault("graphs", {})
-    graph = graphs.get(frame.shape)
-    if graph is None:
-        graph = graphs[frame.shape] = rumi.geozl.graph(frame.data, "planar>zigzag>transpose>zstd")
-    return i, rumi.geozl.compress(frame.data, graph=graph)
+chain = geozl.chain(geozl.Planar(), geozl.openzl.Zigzag(),
+                    geozl.openzl.TransposeSplit(), geozl.openzl.Zstd())
 
 with ThreadPoolExecutor(8) as pool:
-    for i, payload in pool.map(compress, range(len(frames))):
-        frames[i].compressed = payload
+    payloads = pool.map(lambda frame: geozl.compress(frame.data, chain), frames)
+    for frame, payload in zip(frames, payloads):
+        frame.compressed = payload
 ```
 
-  On a `(4, 4096, 4096)` product eight threads took a third of the serial time and
+  On a `(4, 4096, 4096)` product eight threads took a fifth of the serial time and
   wrote the same bytes.
 - `write` validates everything it can before opening the file, then opens it with
   truncation. A failure after that removes the file, including a file that existed

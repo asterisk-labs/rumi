@@ -206,11 +206,11 @@ loader = torch.utils.data.DataLoader(Windows(paths, headers, windows), batch_siz
 | `"dlpack"` | `RumiArray`, exported later with a framework method or `__dlpack__` |
 
 - CPU results move to the framework through DLPack without a copy. On CUDA and Metal,
-  one- and two-byte PFOR frames and one-, two- and four-byte `lanes` frames decode on the device. Other frames use CPU
-  staging before the result is placed in device memory Rumi allocates. A `RumiArray`
-  exports once; a second export raises `RuntimeError: this RumiArray was already
-  exported`. `framework="dlpack"` with a device returns the GPU `RumiArray` for
-  `cupy.from_dlpack` or any other DLPack consumer.
+  one- and two-byte `Pfor()` frames, one-, two- and four-byte `Lanes()` frames and uint16
+  `Wavelet` frames decode on the device. Other frames use CPU staging before the result is
+  placed in device memory Rumi allocates. A `RumiArray` exports once; a second export
+  raises `RuntimeError: this RumiArray was already exported`. `framework="dlpack"` with a
+  device returns the GPU `RumiArray` for `cupy.from_dlpack` or any other DLPack consumer.
 - CUDA reads run on a stream Rumi owns. Exporting with `__dlpack__(stream=s)`, as every
   framework's `from_dlpack` does, makes `s` wait for the read on the device, and the
   memory returns to Rumi's pool in `s`'s order when the array is released. Keep `s`

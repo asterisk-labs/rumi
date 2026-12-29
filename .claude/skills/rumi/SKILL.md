@@ -14,12 +14,12 @@ description: >-
 Rumi is stateless raster storage for AI4EO. A `.rumi` file stores an Image `(B, Y, X)`
 or a temporal Cube `(T, B, Y, X)` as a grid of frames. Every frame is an independent
 OpenZL frame, normally written with [GeoZL](https://github.com/asterisk-labs/geozl), so
-each frame may use its own compression graph. A small external header locates every
+each frame may use its own chain of codecs. A small external header locates every
 frame without opening the file, so a read fetches and decodes only the frames its
 selection touches.
 
-This skill describes **rumi 0.37.0** (GeoZL 0.38.0, OpenZL
-`v0.3.0`, Karu 0.7.0).
+This skill describes **rumi 0.37.0** (GeoZL 0.40.0, OpenZL
+`b7f498b`, Karu 0.7.0).
 Check `rumi.__version__`. If it differs, trust the installed source, `SPEC.md`
 and `CHANGELOG.md` over this file.
 
@@ -48,13 +48,14 @@ and `CHANGELOG.md` over this file.
 ```python
 import numpy as np
 import rumi
+from rumi import geozl
 
 image = np.random.default_rng(0).integers(0, 4096, (4, 1024, 1024), dtype=np.uint16)
 
 frames = rumi.frames(image, "b (row h) (col w) -> row col (b h w)", tile_size=512)
+chain = geozl.chain(geozl.Planar(), geozl.openzl.Zigzag(), geozl.openzl.Zstd())
 for frame in frames:                        # edge frames may be smaller than the tile
-    graph = rumi.geozl.graph(frame.data, "planar>zigzag>zstd")
-    frame.compressed = rumi.geozl.compress(frame.data, graph=graph)
+    frame.compressed = geozl.compress(frame.data, chain)
 
 path = "scene.rumi"
 header = rumi.write(
@@ -91,9 +92,9 @@ band or time selection. Measure compression when more than one layout fits the r
 - **`write` never decodes payloads.** Garbage fails later in `read`, and a payload of
   another element width or sample count fails with `unexpected frame output`. Compress
   exactly `frame.data`.
-- **Edge frames are clipped, and a GeoZL graph fixes row width and planes.** Build the
-  graph per frame or cache it by `frame.shape`. GeoZL infers `planes=shape[0]` and
-  `width=shape[-1]`; pass `planes=shape[0] * shape[1]` for `t b h w` and `b t h w` frames.
+- **Edge frames are clipped, and one GeoZL chain serves them all.** A chain does not
+  depend on a tile. The rows and the bands come from the shape of `frame.data`, so
+  compress it as it is and never flatten it.
 - **A frame holds the tile alone or the tile with every axis longer than one.**
   `row col t (b h w)` on a Cube is refused, and axes of length one are dropped: a
   one-band Cube written as `(t b h w)` stores `t h w`.
@@ -142,7 +143,7 @@ repository, and its examples were run against the version it names.
 | --- | --- |
 | Python API: arguments, return values, `FrameTable`, `Metadata`, `RumiArray`, exceptions | [references/python-api.md](references/python-api.md) |
 | Frame patterns, the `frame_unit` registry, output patterns, choosing a layout | [references/patterns.md](references/patterns.md) |
-| Writing: GeoZL graphs per layout, lossy frames, time, georeferencing, headers | [references/writing.md](references/writing.md) |
+| Writing: GeoZL chains per layout, lossy frames, time, georeferencing, headers | [references/writing.md](references/writing.md) |
 | Reading: selections, batches, DataLoader, threads, DLPack, cloud sources | [references/reading.md](references/reading.md) |
 | Sample types: storage widths, `bool`, complex, ML floats, DLPack | [references/dtypes.md](references/dtypes.md) |
 | File layout, header blob, offsets, trailer, an independent reader | [references/format.md](references/format.md) |

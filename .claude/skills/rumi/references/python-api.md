@@ -93,51 +93,47 @@ empty payload `ValueError: frame 0 is empty`. `attach` refuses reserved names
 ## 3. `geozl`
 
 ```text
-rumi.geozl.graph(raster, method, *, width=None, planes=None, error=None, nodata=None)
-    -> rumi.geozl.Graph
-rumi.geozl.compress(tile, graph) -> bytes
+rumi.geozl.chain(*codecs) -> rumi.geozl.Chain
+rumi.geozl.compress(tile, chain) -> bytes
 ```
 
-These calls use the GeoZL linked into `librumi`. `rumi.geozl` covers `graph` and
-`compress` only. `decompress`, `profile` and `coeffs` live in the separate `geozl`
-package.
+These calls use the GeoZL linked into `librumi`. The codecs of GeoZL are classes of
+`rumi.geozl`, such as `rumi.geozl.Planar()`, and those of OpenZL of `rumi.geozl.openzl`,
+such as `rumi.geozl.openzl.Zigzag()`, with the names and the arguments of the separate
+`geozl` package. That package also has `profile`, `decompress` and `coeffs`.
+`tools/sync_chains.py` copies the classes from the submodule.
 
-| Argument | Meaning |
+| Codecs | What they do |
 | --- | --- |
-| `raster` | samples of a rumi dtype in native byte order; for a bounded graph they fix the domain later tiles must fall in |
-| `method` | a recipe such as `"planar>zigzag>zstd"` |
-| `width`, `planes` | row width and stacked images, whole numbers from 1 to 4294967295; default `shape[-1]` and, for three or more axes, `shape[0]` |
-| `error` | `None` or zero for lossless, a number for LINEAR, `"1%"` for LOG, or a full LINEAR, LOG or SQRT recipe |
-| `nodata` | a sentinel number (`int`, `float`, NumPy scalar, `Decimal` or `Fraction`) that fits the dtype, whole and not NaN on an integer raster, checked exactly without rounding; NaN holes in a float raster are kept without one |
+| `Nodata(value)` | keeps the samples equal to `value` apart. It goes first |
+| `QuantLinear(2)`, `QuantLog("1%")`, `QuantSqrt(1, a=4, b=1)` | bound the error of each sample. They go first or right after `Nodata` |
+| `Delta()`, `Planar()`, `Med()`, `Average()`, `WpStatic()` | subtract a prediction, along `axis` (`writing.md` section 3) |
+| `openzl.Zigzag()` | writes signed differences as small unsigned numbers |
+| `openzl.TransposeSplit()`, `openzl.DeltaInt()`, `openzl.RangePack()` and others of OpenZL | change the samples for the codecs after them |
+| `Pfor()`, `Lanes()`, `Categorical()`, `Sparse()`, `Wavelet(groups)`, `openzl.Zstd()`, `openzl.Entropy()`, `openzl.FieldLz()` and others of OpenZL | end a chain, which has exactly one of them |
 
-- Argument checks the binding shares with the `geozl` package raise the same class and
-  text, with `rumi.geozl.` for `geozl.`. `error=True` raises `ValueError: error must not
-  be a boolean`, `width=3.7` `TypeError: width must be a whole number`, `planes=0`
-  `ValueError: planes must be from 1 to 4294967295`, `nodata="0"` `TypeError: nodata must
-  be a number`, `nodata=np.nan` on uint16 `ValueError: a uint16 raster cannot use NaN as
-  nodata`, an out-of-range sentinel `ValueError: nodata does not fit the dtype`, and
-  `compress(tile, None)` `TypeError: graph must be a rumi.geozl.Graph, got NoneType`.
-  `test_geozl.py` runs the same bad inputs through both packages.
-- The core validates the rest for every binding, with geozl's text and double quotes
-  where geozl prints a repr. `error=-1` raises `ValueError: error must not be negative,
-  got -1`, `error="150%"` `ValueError: relative error must be between 0% and 100%, got
-  "150%"`, and `planes=7` on a 3-band frame `ValueError: 7 planes do not split 5760
-  elements into whole rows of 40`. A recipe GeoZL refuses raises `ValueError: GeoZL graph
-  failed (method = "nope"): unknown method "nope" (ZL error code 21)`.
-- `compress` takes `graph` by position or by name. It refuses another dtype with
-  `ValueError: this graph was built for dtype uint16, got int16`.
-- `bool`, `complex64` and the other dtypes without a GeoZL code compress losslessly. A
-  bound on them raises `ValueError: the quantizers do not support dtype complex64`, a
-  sentinel `ValueError: nodata needs a dtype geozl knows, got bool`, and `complex128`
-  `ValueError: dtype complex128 is 16 bytes per element, an OpenZL numeric stream is 1,
-  2, 4 or 8`.
-- A `Graph` keeps `method`, `width`, `planes`, `dtype`, `itemsize` (bytes per sample)
-  and `nodata` as given, and prints as `<rumi.geozl.Graph planar>zigzag>pfor, uint16,
-  row width 48, 1 plane, lossless>`. `error` is the normalized recipe, as in
-  `geozl.Graph`, so `error=0.5` reads back as `"LINEAR:MAX_ERROR=0.5"` and `error=0`
-  as `None`. A graph owns a compression context, so use one per thread.
-- `rumi.geozl` is a submodule, so `import rumi.geozl` and
-  `from rumi.geozl import graph` work as well as `rumi.geozl.graph`.
+- A `Chain` is a tuple of codecs. It can be compared, pickled and shared by threads, and
+  serves tiles of any shape. It prints as the code that builds it, and `to_list()` and
+  `Chain.from_list()` take it to JSON and back.
+- `compress` takes any array that `np.asarray` reads, with a dtype of 1, 2, 4 or 8 bytes in
+  native byte order. The rows, the columns and the bands come from its shape, so a flat
+  array has no row above and `Planar()` refuses it.
+- The order is checked when the chain is built. `chain(Planar(), openzl.Zigzag())` raises
+  `ValueError: a chain cannot end with Zigzag. It needs a codec that stores the samples, such
+  as Pfor of GeoZL or Entropy of OpenZL`, `Nodata` after another codec `ValueError: Nodata
+  looks for a value of the tile, so it goes first`, and `Planar` without its parentheses a
+  `TypeError`. `QuantLinear(0)` raises `ValueError: max_error must be a positive number`.
+- What depends on the tile is checked by `compress`. `Nodata(70000)` on uint16 raises
+  `ValueError: nodata does not fit the dtype`, `openzl.Entropy()` on uint32 `ValueError: GeoZL
+  compress failed: Entropy takes samples of 1 or 2 bytes, and these have 4. Put
+  TransposeSplit before it (ZL error code 30)`, and a chain of the `geozl` package
+  `TypeError: chain must come from rumi.geozl.chain, got geozl.chain(...)`.
+- Those errors have the class and the text of the `geozl` package, with `rumi.geozl.` for
+  `geozl.`. `test_geozl.py` runs the same bad inputs through both packages.
+- `bool`, `complex64` and the other dtypes whose values GeoZL does not read compress
+  losslessly. A quantizer, `Nodata` or `Wavelet` on them raises `ValueError: QuantLinear does
+  not take samples of dtype complex64`, and `complex128` `ValueError: dtype complex128 is 16
+  bytes per element, an OpenZL numeric stream is 1, 2, 4 or 8`.
 
 ## 4. `write`
 

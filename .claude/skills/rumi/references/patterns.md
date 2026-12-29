@@ -141,8 +141,8 @@ selected steps:
 | cell layouts (units 1 to 8) | `k` | `B * T * h * w`, whatever the selection |
 
 - **Tile frames** make band and time selections cheap and let every band use its own
-  graph, but OpenZL never sees two bands together.
-- **Cell frames** let one graph model a whole cell. Reading one band of a 13-band cell
+  chain, but no codec sees two bands together.
+- **Cell frames** let one chain see a whole cell. Reading one band of a 13-band cell
   decodes all 13.
 - **Units 0 and 9** change which frames sit next to each other. Unit 0 keeps every step
   of one band adjacent; unit 9 keeps every band of one step adjacent. Adjacent ranges can
@@ -150,7 +150,7 @@ selected steps:
 - **Tile size.** A window aligned to the grid touches the fewest frames. Every frame adds
   to the header; when frame sizes vary, a file holds at most 5,592,405 frames (the
   writer refuses more).
-- **Planar or interleaved** cell layouts compress differently with the same recipe.
+- **Planar or interleaved** cell layouts compress differently with the same chain.
   Measure with GeoZL on representative frames (`writing.md`).
 
 ## 7. Pattern errors
