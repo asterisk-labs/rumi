@@ -3,11 +3,14 @@
 #include <algorithm>
 #include <array>
 #include <cerrno>
+#include <charconv>
 #include <cstdint>
+#include <filesystem>
 #include <limits>
 #include <memory>
 #include <span>
 #include <utility>
+#include <vector>
 
 #ifdef _WIN32
 #include <windows.h>
@@ -236,8 +239,30 @@ int open_pipe(int descriptors[2]) noexcept {
     return 0;
 }
 
+#ifndef __APPLE__
+// The host's descriptors, such as open sockets, that a child would inherit.
+// Empty where /proc is not mounted.
+std::vector<int> inheritable_descriptors() {
+    std::vector<int> result;
+    std::error_code error;
+    for (std::filesystem::directory_iterator entry("/proc/self/fd", error), end;
+         !error && entry != end; entry.increment(error)) {
+        const std::string name = entry->path().filename().string();
+        int descriptor = -1;
+        std::from_chars(name.data(), name.data() + name.size(), descriptor);
+        const int flags = descriptor > STDERR_FILENO ? ::fcntl(descriptor, F_GETFD, 0) : -1;
+        if (flags >= 0 && (flags & FD_CLOEXEC) == 0)
+            result.push_back(descriptor);
+    }
+    return result;
+}
+#endif
+
 std::error_code setup_spawn(posix_spawn_file_actions_t& actions, posix_spawnattr_t& attributes,
                             const int output[2], const int errors[2]) {
+#ifndef __APPLE__
+    const std::vector<int> inheritable = inheritable_descriptors();
+#endif
     int status = posix_spawn_file_actions_init(&actions);
     if (status != 0)
         return {status, std::generic_category()};
@@ -256,16 +281,28 @@ std::error_code setup_spawn(posix_spawn_file_actions_t& actions, posix_spawnattr
     add_action(posix_spawn_file_actions_adddup2(&actions, errors[1], STDERR_FILENO));
     for (const int descriptor : {output[0], output[1], errors[0], errors[1]})
         add_action(posix_spawn_file_actions_addclose(&actions, descriptor));
-    short flags = POSIX_SPAWN_SETPGROUP;
+    short flags = POSIX_SPAWN_SETPGROUP | POSIX_SPAWN_SETSIGMASK | POSIX_SPAWN_SETSIGDEF;
 #ifdef __APPLE__
     // Without pipe2 another thread's pipe can be inheritable for a moment, so
     // the child takes only the standard descriptors.
     flags |= POSIX_SPAWN_CLOEXEC_DEFAULT;
     if (::fcntl(STDIN_FILENO, F_GETFD, 0) >= 0)
         add_action(posix_spawn_file_actions_addinherit_np(&actions, STDIN_FILENO));
+#else
+    for (const int descriptor : inheritable)
+        add_action(posix_spawn_file_actions_addclose(&actions, descriptor));
 #endif
     add_action(posix_spawnattr_setflags(&attributes, flags));
     add_action(posix_spawnattr_setpgroup(&attributes, 0));
+
+    // The host's blocked and ignored signals would be inherited. A helper that
+    // ignores SIGCHLD cannot wait for its own commands.
+    sigset_t signals;
+    sigemptyset(&signals);
+    add_action(posix_spawnattr_setsigmask(&attributes, &signals));
+    sigaddset(&signals, SIGCHLD);
+    sigaddset(&signals, SIGPIPE);
+    add_action(posix_spawnattr_setsigdefault(&attributes, &signals));
 
     if (status != 0) {
         posix_spawnattr_destroy(&attributes);
@@ -485,7 +522,9 @@ run_command(std::string_view command, std::size_t output_limit, std::chrono::mil
 
         if (!child_finished) {
             const pid_t waited = ::waitpid(child, &status, WNOHANG);
-            if (waited == child) {
+            // ECHILD: the host ignores SIGCHLD or reaped the child itself, so the
+            // status is lost. The caller still checks the output.
+            if (waited == child || (waited < 0 && errno == ECHILD)) {
                 child_finished = true;
             } else if (waited < 0 && errno != EINTR) {
                 const std::error_code error(errno, std::generic_category());

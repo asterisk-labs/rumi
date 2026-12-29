@@ -22,6 +22,7 @@ struct S3GetRequest {
 };
 
 [[nodiscard]] bool valid_aws_region(std::string_view region) noexcept;
+[[nodiscard]] std::string_view aws_dns_suffix(std::string_view region) noexcept;
 
 // Whether a bucket can be put in front of the endpoint host: 3 to 63 lower-case
 // letters, digits, dots and hyphens, forming labels that start and end with a

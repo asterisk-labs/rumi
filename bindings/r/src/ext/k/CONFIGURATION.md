@@ -93,11 +93,11 @@ touch, so the gap applies to remote reads only.
 | `AWS_ROLE_ARN` | role to assume with a web identity token |
 | `AWS_WEB_IDENTITY_TOKEN_FILE` | OIDC token file for that role |
 | `AWS_ROLE_SESSION_NAME` | optional session name for that role |
-| `AWS_STS_ENDPOINT` | STS endpoint for web identity; default `https://sts.amazonaws.com/` |
+| `AWS_STS_ENDPOINT` | STS endpoint for web identity; default `https://sts.<region>.amazonaws.com/`, or `https://sts.amazonaws.com/` when no region is set |
 | `AWS_CONTAINER_CREDENTIALS_RELATIVE_URI` | ECS credential path on `169.254.170.2` |
-| `AWS_CONTAINER_CREDENTIALS_FULL_URI` | full credential URL; must be HTTPS, loopback, or the ECS host |
+| `AWS_CONTAINER_CREDENTIALS_FULL_URI` | full credential URL; must be HTTPS, loopback, or the ECS or EKS host |
 | `AWS_CONTAINER_AUTHORIZATION_TOKEN` | `Authorization` value for the container endpoint |
-| `AWS_CONTAINER_AUTHORIZATION_TOKEN_FILE` | file holding that value |
+| `AWS_CONTAINER_AUTHORIZATION_TOKEN_FILE` | file holding that value; wins over the variable |
 | `AWS_EC2_METADATA_DISABLED` | never ask the EC2 [instance metadata service](https://docs.aws.amazon.com/sdkref/latest/guide/feature-imds-credentials.html) (IMDS) |
 | `AWS_METADATA_SERVICE_TIMEOUT` | IMDS connect timeout in seconds, `1`–`60` |
 
@@ -108,8 +108,13 @@ Karu looks for credentials in this order and uses the first it finds:
    [`credential_process`](https://docs.aws.amazon.com/sdkref/latest/guide/feature-process-credentials.html), or a
    [web identity role](https://docs.aws.amazon.com/sdkref/latest/guide/feature-assume-role-credentials.html),
    which `AWS_ROLE_ARN` and `AWS_WEB_IDENTITY_TOKEN_FILE` can also supply,
-3. the [ECS container endpoint](https://docs.aws.amazon.com/sdkref/latest/guide/feature-container-credentials.html),
+3. the [ECS or EKS container endpoint](https://docs.aws.amazon.com/sdkref/latest/guide/feature-container-credentials.html),
 4. IMDS, when Karu reads the environment or `AWS_EC2_METADATA_DISABLED` is set.
+
+Keys in the shared credentials file win over `credential_process`. A session
+token is only used with keys set at the same level or a broader one, so keys
+set for one bucket never take a global token. A default file that this user is
+not allowed to read counts as missing.
 
 Profiles that chain roles through `source_profile` and
 [IAM Identity Center](https://docs.aws.amazon.com/sdkref/latest/guide/feature-sso-credentials.html) (SSO) profiles are not
@@ -155,7 +160,7 @@ Despite its name, `SOURCE_PROXY_URL` is the Source endpoint, not an HTTP proxy.
 Use `KARU_HTTP_PROXY` for a proxy.
 
 Requests are signed as soon as any Source credential option is set or a
-[`KARU_CREDENTIALS_SOURCE`](https://github.com/asterisk-labs/karu/blob/v0.5.0/include/karu/karu.h#L89) callback is installed. `SOURCE_NO_SIGN_REQUEST=YES` overrides that.
+[`KARU_CREDENTIALS_SOURCE`](https://github.com/asterisk-labs/karu/blob/v0.7.0/include/karu/karu.h#L90) callback is installed. `SOURCE_NO_SIGN_REQUEST=YES` overrides that.
 `SOURCE_NO_SIGN_REQUEST=NO` asks for credentials even without other options and
 falls back to the `source-coop` profile.
 
@@ -240,6 +245,11 @@ service principal with a client secret or a workload identity token; App
 Service managed identity; and last the instance metadata service. That last one
 is only tried when Karu reads the environment or `IMDS_ENDPOINT` is set.
 
+A SAS, a bearer token and a Shared Key are alternatives. When they are set at
+different levels, only the ones at the most specific level are used. At the same
+level, the SAS wins, then the token. The client secret wins over the token file
+in the same way.
+
 The endpoint comes from `AZURE_STORAGE_ENDPOINT`, then from the connection
 string's `BlobEndpoint` or `DfsEndpoint`. Without either, Karu builds
 `https://<account>.blob.core.windows.net`, or `.dfs.` for `abfs://` and
@@ -256,7 +266,7 @@ well.
 | `KARU_HTTP_VERSION` | `1.1` (default), `2TLS` or `2`, `2PRIOR_KNOWLEDGE`, or `AUTO` |
 | `KARU_HTTP_CA_BUNDLE` / `CURL_CA_BUNDLE` / `SSL_CERT_FILE` | CA bundle file |
 | `KARU_HTTP_CA_PATH` | directory of CA certificates |
-| `KARU_HTTP_PROXY` | proxy URL, for example `http://` or `socks5h://`; without it, [libcurl's proxy variables](https://curl.se/libcurl/c/CURLOPT_PROXY.html) apply |
+| `KARU_HTTP_PROXY` | proxy URL, for example `http://` or `socks5h://`; without it, [libcurl's proxy variables](https://curl.se/libcurl/c/CURLOPT_PROXY.html) apply. Loopback and link-local credential services are always asked directly |
 | `KARU_HTTP_PROXY_CREDENTIALS` | proxy credentials, as `user:password` |
 | `KARU_HTTP_USER_AGENT` | `User-Agent`; default `karu/<version>`, and an empty value set through the API sends none |
 | `HF_TOKEN` / `HUGGING_FACE_HUB_TOKEN` | Hugging Face token; wins over token files |
@@ -268,10 +278,10 @@ Without `HF_TOKEN`, Karu looks for a token file the way the
 [Hugging Face tools](https://huggingface.co/docs/huggingface_hub/package_reference/environment_variables)
 do, checking `$HF_TOKEN_PATH`, then `$HF_HOME/token`, then
 `${XDG_CACHE_HOME:-~/.cache}/huggingface/token`. No file means anonymous
-access. A client made with [`karu_config_create_empty()`](https://github.com/asterisk-labs/karu/blob/v0.5.0/include/karu/karu.h#L68) skips the default
+access. A client made with [`karu_config_create_empty()`](https://github.com/asterisk-labs/karu/blob/v0.7.0/include/karu/karu.h#L68) skips the default
 location but still reads `HF_TOKEN_PATH` or `HF_HOME` when they are set.
 
-Karu reads the token file again for every request attempt, so logging in or
+Karu reads the token file again for every transfer, so logging in or
 rotating the token takes effect on the next read. Surrounding whitespace is
 trimmed, and a file that exists but cannot be read is a credential error.
 
@@ -290,7 +300,7 @@ Face requests also refuse `Authorization`, `Date`, `If-Match`, and any
 
 Transfers and their redirects only use HTTP and HTTPS.
 
-When no CA option is set, a client made with [`karu_config_create()`](https://github.com/asterisk-labs/karu/blob/v0.5.0/include/karu/karu.h#L65) looks for
+When no CA option is set, a client made with [`karu_config_create()`](https://github.com/asterisk-labs/karu/blob/v0.7.0/include/karu/karu.h#L65) looks for
 the system CA bundle on Linux and macOS at run time, instead of relying on the
 path libcurl was built with. With OpenSSL, if libcurl's default directory
 holds hashed certificates, as on Debian and Ubuntu, Karu uses only that
@@ -310,8 +320,8 @@ the callback's signature, the fields each provider uses and the rules the
 callback must follow. This section covers how Karu reuses and refreshes what it
 returns.
 
-Without a `cache_prefix`, Karu calls the provider for every request. That is
-the right choice when the provider or the cloud SDK already caches. With a
+Without a `cache_prefix`, Karu calls the provider for every transfer, except
+that transfers waiting for the same object share one call. That is the right choice when the provider or the cloud SDK already caches. With a
 prefix such as `/vsis3/team-bucket/`, Karu reuses the value for every object
 under it until it nears expiry. Only use a prefix the credentials are valid for.
 
@@ -323,6 +333,7 @@ Refreshing is lazy, with no background thread, as
 expiring, the next request for that path calls the provider, and other requests
 for the same path wait for that one call. "Close" means the last tenth of their
 lifetime, but never more than 60 seconds or less than 1 second before expiry.
+When a refresh fails, Karu keeps using the credentials it has until they expire.
 Callback values without an expiry
 stay valid until an authentication error or the end of the client. Static
 credentials Karu loads itself are checked again every minute, so a rotated

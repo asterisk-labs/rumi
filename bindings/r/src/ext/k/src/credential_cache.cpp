@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <ctime>
+#include <exception>
 #include <limits>
 #include <mutex>
 #include <new>
@@ -14,22 +15,34 @@ namespace karu {
 namespace {
 
 constexpr std::int64_t kStaticCredentialTtlSeconds = 60;
+constexpr std::int64_t kFailedRefreshRetrySeconds = 5;
 // A custom provider picks its own cache_prefix, possibly one per object.
 constexpr std::size_t kMaxEntries = 1024;
 
-template <typename Load>
-std::expected<ProviderCredentials, RequestError> load_credentials(Load&& load) noexcept {
+std::expected<ProviderCredentials, RequestError>
+load_credentials(const std::function<std::expected<ProviderCredentials, RequestError>()>& load) {
     try {
-        return load();
-    } catch (const std::bad_alloc&) {
-        return std::unexpected(RequestError{KARU_ERR_NOMEM, "out of memory loading credentials"});
-    } catch (const std::exception& error) {
-        return std::unexpected(RequestError{KARU_ERR_CREDENTIALS,
-                                            std::string("credential provider: ") + error.what()});
+        try {
+            return load();
+        } catch (const std::bad_alloc&) {
+            throw;
+        } catch (const std::exception& error) {
+            return std::unexpected(RequestError{
+                KARU_ERR_CREDENTIALS, std::string("credential provider: ") + error.what()});
+        } catch (...) {
+            return std::unexpected(RequestError{KARU_ERR_CREDENTIALS,
+                                                "credential provider raised an unknown exception"});
+        }
     } catch (...) {
-        return std::unexpected(
-            RequestError{KARU_ERR_CREDENTIALS, "credential provider raised an unknown exception"});
+        // The message itself could not be allocated, so none is.
+        return std::unexpected(RequestError{KARU_ERR_NOMEM, {}});
     }
+}
+
+bool has_secret(const ProviderCredentials& credentials) noexcept {
+    return !credentials.access_key_id.empty() || !credentials.secret_access_key.empty() ||
+           !credentials.session_token.empty() || !credentials.bearer_token.empty() ||
+           !credentials.sas_token.empty();
 }
 
 std::string credential_family(std::string_view source, karu_credentials_kind kind) {
@@ -75,18 +88,91 @@ std::int64_t CredentialCache::refresh_time(const ProviderCredentials& credential
     return std::max<std::int64_t>(now + 1, credentials.expires_at - margin);
 }
 
-bool CredentialCache::reusable(const Entry& entry, std::int64_t now) noexcept {
-    return now < entry.refresh_at &&
-           (entry.credentials.expires_at == 0 || now < entry.credentials.expires_at);
+bool CredentialCache::valid(const Entry& entry, std::int64_t now) noexcept {
+    return entry.credentials.expires_at == 0 || now < entry.credentials.expires_at;
+}
+
+bool CredentialCache::fresh(const Entry& entry, std::int64_t now) noexcept {
+    return now < entry.refresh_at && valid(entry, now);
 }
 
 std::uint64_t CredentialCache::store(std::string key, const ProviderCredentials& credentials,
                                      std::int64_t refresh_at, std::int64_t now) {
-    std::erase_if(entries_, [&](const auto& entry) { return !reusable(entry.second, now); });
+    std::erase_if(entries_, [&](const auto& entry) { return !valid(entry.second, now); });
     if (entries_.size() >= kMaxEntries && !entries_.contains(key))
         entries_.clear();
     entries_.insert_or_assign(std::move(key), Entry{credentials, refresh_at, ++generation_});
     return generation_;
+}
+
+std::string CredentialCache::lookup_key(const ConfigSnapshot& config,
+                                        const backends::CloudProvider& provider,
+                                        std::string_view path) {
+    // A callback chooses its cache scope, so its lookups can only be named by
+    // the exact path.
+    return config.provider(provider.credentials_kind) != nullptr
+               ? credential_key(credential_family("custom", provider.credentials_kind), path)
+               : native_credential_key(config, provider, path);
+}
+
+std::expected<ProviderCredentials, RequestError>
+CredentialCache::lookup(const Source& source, std::uint64_t* generation) {
+    std::uint64_t ignored = 0;
+    std::uint64_t& loaded_from = generation != nullptr ? *generation : ignored;
+    std::shared_ptr<Flight> flight;
+    {
+        std::unique_lock lock(mutex_);
+        const std::int64_t checked_at = now();
+        if (const Entry* entry =
+                source.find([&](const Entry& candidate) { return fresh(candidate, checked_at); })) {
+            loaded_from = entry->generation;
+            return entry->credentials;
+        }
+        if (const auto current = flights_.find(source.key); current != flights_.end()) {
+            const auto current_flight = current->second;
+            current_flight->ready.wait(lock, [&] { return current_flight->done; });
+            loaded_from = current_flight->generation;
+            return *current_flight->result;
+        }
+        flight = std::make_shared<Flight>();
+        flights_.emplace(source.key, flight);
+    }
+
+    auto loaded = load_credentials(source.load);
+
+    std::unique_lock lock(mutex_);
+    // Declared after the lock so the final Flight owner is released while the
+    // mutex is still held, including while copying the return value.
+    const auto completed = std::move(flight);
+    const std::int64_t loaded_at = now();
+    try {
+        if (loaded && has_secret(*loaded)) {
+            const std::string key = source.cache_key(*loaded);
+            if (!key.empty() && !completed->invalidated) {
+                completed->generation =
+                    store(key, *loaded, refresh_time(*loaded, loaded_at, source.reread_static),
+                          loaded_at);
+            }
+        } else if (Entry* entry = source.find(
+                       [&](const Entry& candidate) { return valid(candidate, loaded_at); })) {
+            // Credentials outlive a failed refresh for as long as they are valid.
+            ProviderCredentials kept = entry->credentials;
+            entry->refresh_at = loaded_at + kFailedRefreshRetrySeconds;
+            completed->generation = entry->generation;
+            loaded = std::move(kept);
+        }
+    } catch (...) {
+        // The cache must not strand waiters or fail a usable credential load.
+    }
+    completed->result.emplace(std::move(loaded));
+    completed->done = true;
+    if (const auto current = flights_.find(source.key);
+        current != flights_.end() && current->second == completed) {
+        flights_.erase(current);
+    }
+    completed->ready.notify_all();
+    loaded_from = completed->generation;
+    return *completed->result;
 }
 
 std::expected<ProviderCredentials, RequestError>
@@ -96,153 +182,64 @@ CredentialCache::custom(const ConfigSnapshot& config, karu_credentials_kind kind
     if (!callback)
         return std::unexpected(RequestError{KARU_ERR_CREDENTIALS, {}});
 
-    const std::int64_t checked_at = now();
     const std::string family = credential_family("custom", kind);
-    const auto find_reusable = [&] {
-        auto best = entries_.end();
-        for (auto iterator = entries_.begin(); iterator != entries_.end(); ++iterator) {
-            const auto& [key, entry] = *iterator;
-            const auto& value = entry.credentials;
-            const bool current = key.starts_with(family) &&
-                                 path_prefix_matches(path, value.cache_prefix) &&
-                                 reusable(entry, checked_at);
-            if (current &&
-                (best == entries_.end() ||
-                 value.cache_prefix.size() > best->second.credentials.cache_prefix.size())) {
-                best = iterator;
+    Source source;
+    source.key = credential_key(family, path);
+    source.find = [&](const std::function<bool(const Entry&)>& accepts) {
+        Entry* best = nullptr;
+        for (auto& [key, entry] : entries_) {
+            const std::string& prefix = entry.credentials.cache_prefix;
+            if (key.starts_with(family) && path_prefix_matches(path, prefix) && accepts(entry) &&
+                (best == nullptr || prefix.size() > best->credentials.cache_prefix.size())) {
+                best = &entry;
             }
         }
         return best;
     };
-
-    // The callback chooses its cache scope, so the first load can only be
-    // keyed by the exact path.
-    const std::string flight_key = credential_key(family, path);
-    std::shared_ptr<Flight> flight;
-    {
-        std::unique_lock lock(mutex_);
-        const auto found = find_reusable();
-        if (found != entries_.end()) {
-            if (generation != nullptr)
-                *generation = found->second.generation;
-            return found->second.credentials;
-        }
-        if (const auto current = flights_.find(flight_key); current != flights_.end()) {
-            auto current_flight = current->second;
-            current_flight->ready.wait(lock, [&] { return current_flight->done; });
-            if (generation != nullptr)
-                *generation = current_flight->generation;
-            return *current_flight->result;
-        }
-        flight = std::make_shared<Flight>();
-        flights_.emplace(flight_key, flight);
-    }
-
-    auto refreshed = load_credentials([&] {
+    source.load = [&]() -> std::expected<ProviderCredentials, RequestError> {
         auto value = backends::copy_callback_credentials(callback, kind, path);
-        if (value && !value->cache_prefix.empty()) {
-            value->cache_prefix = canonical_vsi_path(value->cache_prefix);
-            if (!path_prefix_matches(path, value->cache_prefix)) {
-                return std::expected<ProviderCredentials, RequestError>{std::unexpected(
-                    RequestError{KARU_ERR_CREDENTIALS,
-                                 "custom credential cache_prefix does not contain the requested "
-                                 "path"})};
-            }
+        if (!value)
+            return value;
+        value->cache_prefix = canonical_vsi_path(value->cache_prefix);
+        if (!value->cache_prefix.empty() && !path_prefix_matches(path, value->cache_prefix)) {
+            return std::unexpected(
+                RequestError{KARU_ERR_CREDENTIALS,
+                             "custom credential cache_prefix does not contain the requested path"});
+        }
+        if (value->expires_at != 0 && value->expires_at <= now()) {
+            return std::unexpected(RequestError{
+                KARU_ERR_CREDENTIALS, "custom credential provider returned expired credentials"});
         }
         return value;
-    });
-
-    const std::int64_t loaded_at = now();
-    if (refreshed && refreshed->expires_at != 0 && refreshed->expires_at <= loaded_at) {
-        refreshed = std::unexpected(RequestError{
-            KARU_ERR_CREDENTIALS, "custom credential provider returned expired credentials"});
-    }
-
-    {
-        std::unique_lock lock(mutex_);
-        // Declared after the lock so the final Flight owner is released while
-        // the mutex is still held, including while copying the return value.
-        auto completed = std::move(flight);
-        if (refreshed && !refreshed->cache_prefix.empty() && !completed->invalidated) {
-            try {
-                completed->generation =
-                    store(credential_key(family, refreshed->cache_prefix), *refreshed,
-                          refresh_time(*refreshed, loaded_at, false), loaded_at);
-            } catch (...) {
-                // A cache insertion must not strand waiters or fail a usable credential load.
-            }
-        }
-        completed->result.emplace(std::move(refreshed));
-        completed->done = true;
-        const auto current = flights_.find(flight_key);
-        if (current != flights_.end() && current->second == completed)
-            flights_.erase(current);
-        completed->ready.notify_all();
-        if (generation != nullptr)
-            *generation = completed->generation;
-        return *completed->result;
-    }
+    };
+    source.cache_key = [&](const ProviderCredentials& loaded) {
+        return loaded.cache_prefix.empty() ? std::string{}
+                                           : credential_key(family, loaded.cache_prefix);
+    };
+    return lookup(source, generation);
 }
 
 std::expected<ProviderCredentials, RequestError>
 CredentialCache::native(const ConfigSnapshot& config, const backends::CloudProvider& provider,
                         std::string_view path, std::uint64_t* generation) {
-    const std::string key = native_credential_key(config, provider, path);
-    const std::int64_t checked_at = now();
-    std::shared_ptr<Flight> flight;
-    {
-        std::unique_lock lock(mutex_);
-        const auto found = entries_.find(key);
-        if (found != entries_.end() && reusable(found->second, checked_at)) {
-            if (generation != nullptr)
-                *generation = found->second.generation;
-            return found->second.credentials;
+    Source source;
+    source.key = native_credential_key(config, provider, path);
+    source.find = [&](const std::function<bool(const Entry&)>& accepts) {
+        const auto found = entries_.find(source.key);
+        return found != entries_.end() && accepts(found->second) ? &found->second : nullptr;
+    };
+    source.load = [&]() -> std::expected<ProviderCredentials, RequestError> {
+        auto value = provider.load_credentials(config, path);
+        if (value && value->expires_at != 0 && value->expires_at <= now()) {
+            return std::unexpected(RequestError{
+                KARU_ERR_CREDENTIALS, "credential provider returned expired credentials"});
         }
-        if (const auto current = flights_.find(key); current != flights_.end()) {
-            auto current_flight = current->second;
-            current_flight->ready.wait(lock, [&] { return current_flight->done; });
-            if (generation != nullptr)
-                *generation = current_flight->generation;
-            return *current_flight->result;
-        }
-        flight = std::make_shared<Flight>();
-        flights_.emplace(key, flight);
-    }
-
-    auto loaded = load_credentials([&] { return provider.load_credentials(config, path); });
-    const std::int64_t loaded_at = now();
-    if (loaded && loaded->expires_at != 0 && loaded->expires_at <= loaded_at) {
-        loaded = std::unexpected(
-            RequestError{KARU_ERR_CREDENTIALS, "credential provider returned expired credentials"});
-    }
-    const bool present =
-        loaded && (!loaded->access_key_id.empty() || !loaded->secret_access_key.empty() ||
-                   !loaded->session_token.empty() || !loaded->bearer_token.empty() ||
-                   !loaded->sas_token.empty());
-    {
-        std::unique_lock lock(mutex_);
-        // See custom(): the Flight lifetime remains inside the locked scope.
-        auto completed = std::move(flight);
-        // Never negative-cache credential discovery. One anonymous/missing lookup
-        // must not poison later signed requests.
-        if (loaded && present && !completed->invalidated) {
-            try {
-                completed->generation =
-                    store(key, *loaded, refresh_time(*loaded, loaded_at, true), loaded_at);
-            } catch (...) {
-                // A cache insertion must not strand waiters or fail a usable credential load.
-            }
-        }
-        completed->result.emplace(std::move(loaded));
-        completed->done = true;
-        const auto current = flights_.find(key);
-        if (current != flights_.end() && current->second == completed)
-            flights_.erase(current);
-        completed->ready.notify_all();
-        if (generation != nullptr)
-            *generation = completed->generation;
-        return *completed->result;
-    }
+        return value;
+    };
+    source.cache_key = [&](const ProviderCredentials&) { return source.key; };
+    // Keys without an expiration come from files that may change.
+    source.reread_static = true;
+    return lookup(source, generation);
 }
 
 void CredentialCache::invalidate(const ConfigSnapshot& config,

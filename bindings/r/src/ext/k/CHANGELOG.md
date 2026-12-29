@@ -4,6 +4,50 @@ Notable user-visible changes are recorded here.
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-22
+
+### Security
+
+- Malformed or conflicting `Content-Range` headers are refused before any byte is stored.
+- Credential requests to loopback and link-local services never go through a proxy.
+- `credential_process` no longer inherits the host's open files on Linux.
+
+### Changed
+
+- Keys in the AWS shared credentials file win over `credential_process`.
+- Web identity uses the STS endpoint of the region.
+- `AWS_ROLE_ARN` without a token file is ignored.
+- For ECS and EKS, the relative URI and the token file win over the full URI and the token.
+- An Azure client secret wins over the federated token file.
+- Azure uses only the storage credentials set at the most specific level.
+- An Azure provider's empty secrets no longer fall back to the options.
+- A token set less specifically than its AWS or Source keys is ignored.
+
+### Fixed
+
+- Downloads without an `ETag` stop when the size of the object changes.
+- A `200` shorter than the object it announces is an error.
+- `karu_client_read_ends` works with GitHub release files.
+- A resumed read restarts when the server stops sending the `ETag`.
+- The request timeout no longer counts time spent in a queue.
+- Expired S3 credentials answered with `400`, and expired Azure keys, are renewed.
+- Credentials stay in use when a refresh fails, until they expire.
+- A slow credential lookup no longer blocks reads that use other credentials.
+- Credential requests answered with `429` or `5xx` are tried again.
+- Credential expirations with a UTC offset are read correctly.
+- EKS Pod Identity works.
+- China regions use their own S3 and STS hosts.
+- App Service accepts a managed identity given by resource ID.
+- A default credentials file that cannot be read counts as missing.
+- A comment after an AWS profile name no longer hides the profile.
+- `credential_process` works in hosts that ignore `SIGCHLD`.
+- Errors name the right object when several reads share a failed lookup.
+- Signed URLs echoed by a server are redacted from errors.
+- Downloads refuse a directory or a device as destination before the transfer.
+- Downloads to long file names work.
+- `karu.hpp` refuses text with an embedded NUL.
+- `karu_client_matches` compares path options whatever order they were set in.
+
 ## [0.6.3] - 2026-12-21
 
 ### Fixed
@@ -246,7 +290,8 @@ Notable user-visible changes are recorded here.
 
 First public release.
 
-[Unreleased]: https://github.com/asterisk-labs/karu/compare/v0.6.3...HEAD
+[Unreleased]: https://github.com/asterisk-labs/karu/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/asterisk-labs/karu/compare/v0.6.3...v0.7.0
 [0.6.3]: https://github.com/asterisk-labs/karu/compare/v0.6.2...v0.6.3
 [0.6.2]: https://github.com/asterisk-labs/karu/compare/v0.6.1...v0.6.2
 [0.6.1]: https://github.com/asterisk-labs/karu/compare/v0.6.0...v0.6.1

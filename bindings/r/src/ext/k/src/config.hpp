@@ -7,6 +7,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <map>
 #include <memory>
 #include <span>
 #include <string>
@@ -42,12 +43,9 @@ struct ConfiguredHeader {
     bool operator==(const ConfiguredHeader&) const = default;
 };
 
-struct PathOptions {
-    std::string prefix;
-    OptionMap values;
-
-    bool operator==(const PathOptions&) const = default;
-};
+// Options by canonical path prefix. No entry is left without options, so two
+// configurations with the same rules compare equal however they were built.
+using PathRules = std::map<std::string, OptionMap>;
 
 struct ClientOptions {
     int concurrency = 64;
@@ -84,7 +82,7 @@ class ConfigBuilder {
   private:
     OptionMap environment_;
     OptionMap explicit_;
-    std::vector<PathOptions> paths_;
+    PathRules paths_;
     std::unordered_map<int, std::shared_ptr<CredentialCallback>> providers_;
     std::string home_directory_;
     std::string cache_directory_;
@@ -102,6 +100,13 @@ class ConfigSnapshot {
     [[nodiscard]] std::string option(std::string_view path, std::string_view name,
                                      std::string_view fallback = {}) const;
     [[nodiscard]] bool has_option(std::string_view path, std::string_view name) const;
+    // How specific the level that sets an option for path is: a longer path prefix,
+    // then set(), then the environment. 0 when nothing sets it.
+    [[nodiscard]] std::size_t specificity(std::string_view path, std::string_view name) const;
+    // The one of two alternative options to use for path: first, unless only second
+    // is set or it is set more specifically.
+    [[nodiscard]] std::string_view preferred(std::string_view path, std::string_view first,
+                                             std::string_view second) const;
     [[nodiscard]] std::shared_ptr<CredentialCallback> provider(karu_credentials_kind kind) const;
     [[nodiscard]] std::string scope_key(std::string_view path,
                                         std::span<const std::string_view> names) const;
@@ -127,7 +132,7 @@ class ConfigSnapshot {
   private:
     OptionMap environment_;
     OptionMap explicit_;
-    std::vector<PathOptions> paths_;
+    PathRules paths_;
     std::unordered_map<int, std::shared_ptr<CredentialCallback>> providers_;
     std::string home_directory_;
     std::string cache_directory_;
@@ -139,6 +144,9 @@ class ConfigSnapshot {
     std::vector<ConfiguredHeader> configured_headers_;
     bool has_configured_headers_ = false;
 
+    // The longest prefix of canonical_path that sets the option, or null.
+    [[nodiscard]] const PathRules::value_type* path_rule(std::string_view canonical_path,
+                                                         const std::string& canonical_name) const;
     [[nodiscard]] static HttpRequestOptions default_http_options();
     [[nodiscard]] HttpRequestOptions compute_http_options() const;
 

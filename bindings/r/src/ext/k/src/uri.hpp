@@ -49,6 +49,7 @@ struct ResolveError {
 [[nodiscard]] std::expected<Resolved, ResolveError> resolve(std::string_view uri);
 [[nodiscard]] std::expected<void, ResolveError>
 apply_window(Resolved& resolved, std::uint64_t offset, std::uint64_t length);
+[[nodiscard]] std::string percent_encode(std::string_view text, bool keep_slash);
 [[nodiscard]] std::string encode_path(std::string_view path);
 
 } // namespace karu

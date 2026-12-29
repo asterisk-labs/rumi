@@ -19,6 +19,9 @@ namespace backends {
 struct CloudProvider;
 }
 
+// The error of a credential lookup, for the object that needed it.
+[[nodiscard]] RequestError credential_error(const Locator& locator, const RequestError& error);
+
 // Per-client request materializer. Locators stay free of endpoints and
 // credentials; this object resolves and signs after the byte range is known.
 class RequestBuilder {
@@ -30,8 +33,13 @@ class RequestBuilder {
             std::string_view region_hint = {}, std::string_view if_match = {});
 
     // May read files, run helpers or call metadata services: keep it off the I/O loop.
+    // The error does not name the object, because objects can share a lookup.
     [[nodiscard]] std::expected<ResolvedCredentials, RequestError>
     resolve_credentials(const Locator& locator);
+
+    // Names the lookup resolve_credentials() makes for this object, or is empty
+    // when it makes none that is worth sharing.
+    [[nodiscard]] std::string credential_lookup(const Locator& locator) const;
 
     // Whether a request for this backend needs resolve_credentials() first.
     [[nodiscard]] static bool needs_credentials(Backend backend) noexcept;
@@ -56,6 +64,7 @@ class RequestBuilder {
     [[nodiscard]] const ConfigSnapshot& config() const noexcept { return config_; }
 
   private:
+    [[nodiscard]] bool signs(const Resolved& object, const backends::CloudProvider& provider) const;
     [[nodiscard]] std::expected<PreparedRequest, RequestError>
     materialize_range(const Locator& locator, const ResolvedCredentials& credentials,
                       std::string range, std::string_view region_hint, std::string_view if_match);

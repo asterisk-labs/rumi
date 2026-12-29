@@ -28,14 +28,20 @@ set(KARU_CORE_SOURCES
     src/config.cpp
     src/uri.cpp
     src/error.cpp
+    src/curl_options.cpp
     src/download.cpp
     src/credential_cache.cpp
     src/request_builder.cpp
     src/runtime/batch.cpp
+    src/runtime/local_file.cpp
     src/runtime/planner.cpp
+    src/runtime/response_head.cpp
     src/runtime/transport.cpp
     src/runtime/http_response.cpp
+    src/runtime/probe.cpp
     src/runtime/engine.cpp
+    src/runtime/engine_http.cpp
+    src/runtime/engine_probe.cpp
     src/runtime/resolver.cpp
     src/karu.cpp
 )
@@ -59,6 +65,8 @@ set(KARU_BACKEND_SOURCES
     src/backends/source_credentials.cpp
 )
 
+include(GNUInstallDirs)
+
 add_library(karu STATIC ${KARU_CORE_SOURCES} ${KARU_BACKEND_SOURCES})
 add_library(karu::karu ALIAS karu)
 # Rumi consumes Karu with add_subdirectory() and keeps this private alias.
@@ -68,7 +76,7 @@ target_compile_features(karu PUBLIC cxx_std_23)
 target_include_directories(karu
     PUBLIC
         $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
-        $<INSTALL_INTERFACE:include>
+        $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>
     PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src
 )
 target_compile_definitions(karu
@@ -122,7 +130,6 @@ if(KARU_FUZZ)
     target_link_options(karu PUBLIC -fsanitize=address,undefined)
 endif()
 
-include(GNUInstallDirs)
 include(CMakePackageConfigHelpers)
 
 install(TARGETS karu EXPORT karuTargets

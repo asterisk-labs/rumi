@@ -3,6 +3,7 @@
 #include "../process.hpp"
 #include "../text.hpp"
 
+#include <algorithm>
 #include <chrono>
 
 namespace karu::backends {
@@ -58,11 +59,16 @@ read_aws_profile(const ConfigSnapshot& config, std::string_view path, std::strin
     const std::string credentials_path = config.expand_user_path(
         config.option(path, credentials_file_option, config.default_aws_path("credentials")));
 
-    auto config_exists = path_exists(config_path, std::string(label) + " config file");
+    const auto source = [&](std::string_view option) {
+        return config.has_option(path, option) ? PathSource::named : PathSource::standard;
+    };
+    auto config_exists =
+        path_exists(config_path, std::string(label) + " config file", source(config_file_option));
     if (!config_exists)
         return std::unexpected(config_exists.error());
     auto credentials_exists =
-        path_exists(credentials_path, std::string(label) + " shared credentials file");
+        path_exists(credentials_path, std::string(label) + " shared credentials file",
+                    source(credentials_file_option));
     if (!credentials_exists)
         return std::unexpected(credentials_exists.error());
 
@@ -95,11 +101,39 @@ read_aws_profile(const ConfigSnapshot& config, std::string_view path, std::strin
         if (!file)
             return std::unexpected(file.error());
         if (const auto found = file->find(std::string(profile)); found != file->end()) {
-            for (const auto& [name, value] : found->second)
+            // Never complete the keys of one file with the other.
+            auto& shared = found->second;
+            result.shared_keys =
+                shared.contains("aws_access_key_id") || shared.contains("aws_secret_access_key");
+            auto& ignored = result.shared_keys ? result.values : shared;
+            for (const char* name :
+                 {"aws_access_key_id", "aws_secret_access_key", "aws_session_token"})
+                ignored.erase(name);
+            for (const auto& [name, value] : shared)
                 result.values.insert_or_assign(name, value);
             result.found = true;
         }
     }
+    return result;
+}
+
+std::expected<ProviderCredentials, RequestError>
+credentials_from_options(const ConfigSnapshot& config, std::string_view path,
+                         std::string_view prefix, std::string_view label) {
+    const std::string key_option = concat(prefix, "_ACCESS_KEY_ID");
+    const std::string secret_option = concat(prefix, "_SECRET_ACCESS_KEY");
+    const std::string token_option = concat(prefix, "_SESSION_TOKEN");
+    ProviderCredentials result;
+    result.access_key_id = config.option(path, key_option);
+    result.secret_access_key = config.option(path, secret_option);
+    if (result.access_key_id.empty() != result.secret_access_key.empty()) {
+        return std::unexpected(RequestError{
+            KARU_ERR_CREDENTIALS, concat(label, " access key and secret must be set together")});
+    }
+    // A token set less specifically than the keys belongs to other keys.
+    if (config.specificity(path, token_option) >=
+        std::max(config.specificity(path, key_option), config.specificity(path, secret_option)))
+        result.session_token = config.option(path, token_option);
     return result;
 }
 
@@ -129,7 +163,8 @@ credentials_from_aws_profile(const AwsProfile& profile, std::string_view label,
             KARU_ERR_CREDENTIALS,
             std::string(label) + " AssumeRole profiles require a custom credential provider"});
     }
-    if (const std::string command = profile.value("credential_process"); !command.empty()) {
+    if (const std::string command = profile.value("credential_process");
+        !command.empty() && !profile.shared_keys) {
         auto output = run_credential_process(command, label, timeout_seconds);
         if (!output)
             return std::unexpected(output.error());

@@ -9,12 +9,17 @@ namespace karu {
 
 class RequestDeadline {
   public:
+    using Clock = std::chrono::steady_clock;
+
+    // Counts time spent before start(), as on a credential lookup.
+    void charge(Clock::duration spent) noexcept { charged_ += spent; }
+
     void start(long timeout_seconds) noexcept {
         if (started_)
             return;
         started_ = true;
         if (timeout_seconds > 0) {
-            expires_ = Clock::now() + std::chrono::seconds(timeout_seconds);
+            expires_ = Clock::now() + std::chrono::seconds(timeout_seconds) - charged_;
             bounded_ = true;
         }
     }
@@ -39,9 +44,8 @@ class RequestDeadline {
     }
 
   private:
-    using Clock = std::chrono::steady_clock;
-
     Clock::time_point expires_{};
+    Clock::duration charged_{};
     bool started_ = false;
     bool bounded_ = false;
 };

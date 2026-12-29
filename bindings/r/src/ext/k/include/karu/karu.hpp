@@ -7,11 +7,13 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <initializer_list>
 #include <memory>
 #include <optional>
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace karu {
@@ -26,6 +28,19 @@ template <typename Value> using Result = std::expected<Value, Error>;
 inline Error current_error(karu_status status) {
     return Error{status, karu_last_error()};
 }
+
+namespace detail {
+
+// The C API ends a string at its first NUL, which would silently cut the rest.
+inline Result<void> without_nul(std::initializer_list<std::string_view> values) {
+    for (const std::string_view value : values) {
+        if (value.contains('\0'))
+            return std::unexpected(Error{KARU_ERR_INVALID, "text contains a NUL character"});
+    }
+    return {};
+}
+
+} // namespace detail
 
 class Config {
   public:
@@ -51,6 +66,8 @@ class Config {
     }
 
     [[nodiscard]] Result<void> set(std::string_view name, std::string_view value) {
+        if (auto valid = detail::without_nul({name, value}); !valid)
+            return valid;
         const std::string stable_name(name);
         const std::string stable_value(value);
         const karu_status status =
@@ -61,6 +78,8 @@ class Config {
     }
 
     [[nodiscard]] Result<void> unset(std::string_view name) {
+        if (auto valid = detail::without_nul({name}); !valid)
+            return valid;
         const std::string stable_name(name);
         const karu_status status =
             karu_config_set_option(handle_.get(), stable_name.c_str(), nullptr);
@@ -71,6 +90,8 @@ class Config {
 
     [[nodiscard]] Result<void> set_path(std::string_view prefix, std::string_view name,
                                         std::string_view value) {
+        if (auto valid = detail::without_nul({prefix, name, value}); !valid)
+            return valid;
         const std::string stable_prefix(prefix);
         const std::string stable_name(name);
         const std::string stable_value(value);
@@ -82,6 +103,8 @@ class Config {
     }
 
     [[nodiscard]] Result<void> unset_path(std::string_view prefix, std::string_view name) {
+        if (auto valid = detail::without_nul({prefix, name}); !valid)
+            return valid;
         const std::string stable_prefix(prefix);
         const std::string stable_name(name);
         const karu_status status = karu_config_set_path_option(handle_.get(), stable_prefix.c_str(),
@@ -123,6 +146,8 @@ class Object {
     Object& operator=(const Object&) = delete;
 
     [[nodiscard]] static Result<Object> parse(std::string_view uri) {
+        if (auto valid = detail::without_nul({uri}); !valid)
+            return std::unexpected(std::move(valid.error()));
         const std::string stable(uri);
         karu_locator* raw = nullptr;
         const karu_status status = karu_resolve(stable.c_str(), &raw);
@@ -338,6 +363,8 @@ class Client {
     [[nodiscard]] Result<DownloadResult> download(const Object& object,
                                                   std::string_view destination,
                                                   const DownloadOptions& options = {}) const {
+        if (auto valid = detail::without_nul({destination}); !valid)
+            return std::unexpected(std::move(valid.error()));
         const std::string stable_destination(destination);
         const karu_download_options native_options{
             .struct_size = sizeof(karu_download_options),
@@ -367,6 +394,8 @@ class Client {
     [[nodiscard]] Result<void> read_into(const Object& object, std::uint64_t offset,
                                          std::span<std::byte> destination,
                                          std::string_view if_match = {}) const {
+        if (auto valid = detail::without_nul({if_match}); !valid)
+            return valid;
         if (destination.empty())
             return {};
         const std::string condition(if_match);
@@ -455,6 +484,8 @@ class Client {
                 return std::unexpected(Error{KARU_ERR_INVALID, "read has no object"});
             if (read.destination.empty())
                 return std::unexpected(Error{KARU_ERR_INVALID, "read has an empty destination"});
+            if (auto valid = detail::without_nul({read.if_match}); !valid)
+                return std::unexpected(std::move(valid.error()));
             result.conditions.emplace_back(read.if_match);
             const char* condition =
                 result.conditions.back().empty() ? nullptr : result.conditions.back().c_str();

@@ -108,6 +108,9 @@ typedef karu_status (*karu_credentials_provider)(void* user_data, karu_credentia
                                                  const char* canonical_path, karu_credentials* out);
 typedef void (*karu_credentials_provider_free)(void* user_data);
 
+// The configuration and the clients created from it share user_data and call
+// release once, after the last of them is freed. If this call fails, release is
+// not called and user_data still belongs to the caller.
 // Pass NULL for provider, user_data, and release to remove the callback.
 KARU_API karu_status karu_config_set_credentials_provider(karu_config* config,
                                                           karu_credentials_kind kind,
@@ -193,7 +196,7 @@ typedef struct {
     uint64_t chunk_size;
     // Maximum ranges submitted together. Must be at least one.
     uint64_t parallelism;
-    // Nonzero permits atomically replacing an existing regular file. With zero,
+    // 1 permits atomically replacing an existing regular file. With 0,
     // publication is race-free when the destination filesystem supports an
     // exclusive publish primitive and otherwise uses a best-effort existence check.
     int overwrite;

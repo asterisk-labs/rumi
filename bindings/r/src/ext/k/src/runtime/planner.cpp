@@ -1,5 +1,6 @@
 #include "planner.hpp"
 
+#include "../error.hpp"
 #include "../text.hpp"
 
 #include <algorithm>
@@ -24,21 +25,19 @@ bool same_resource(const Request& left, const Request& right) {
     // they address the same object.
     return left.locator->resolved.backend == right.locator->resolved.backend &&
            left.locator->resolved.canonical_uri == right.locator->resolved.canonical_uri &&
-           left.if_match == right.if_match;
+           left.if_match == right.if_match && left.object_size == right.object_size;
 }
 
 bool resource_less(const Request& left, const Request& right) {
     return std::tie(left.locator->resolved.backend, left.locator->resolved.canonical_uri,
-                    left.if_match) < std::tie(right.locator->resolved.backend,
-                                              right.locator->resolved.canonical_uri,
-                                              right.if_match);
+                    left.if_match, left.object_size) <
+           std::tie(right.locator->resolved.backend, right.locator->resolved.canonical_uri,
+                    right.if_match, right.object_size);
 }
 
 std::string range_error(const Request& request, std::string_view reason) {
-    const auto& resolved = request.locator->resolved;
-    const std::string uri = resolved.backend == Backend::Http ? redact_url(resolved.canonical_uri)
-                                                              : resolved.canonical_uri;
-    return concat(uri, ": range [", request.offset, ", +", request.length, ") ", reason);
+    return concat(shown_uri(request.locator->resolved), ": range [", request.offset, ", +",
+                  request.length, ") ", reason);
 }
 
 std::optional<ValidatedRequest> validate(const Request& request, std::string& error) {
@@ -80,6 +79,65 @@ bool excessive_amplification(std::uint64_t span, std::uint64_t useful,
     return span > useful * maximum;
 }
 
+Completion refused(const Request& request, karu_status status, std::string detail) {
+    Completion completion{};
+    completion.tag = request.tag;
+    completion.status = status;
+    completion.buffer = request.buffer;
+    completion.detail = std::move(detail);
+    return completion;
+}
+
+Part part_of(const ValidatedRequest& read, std::uint64_t transfer_offset) {
+    Part part{};
+    part.relative_offset = read.absolute_offset - transfer_offset;
+    part.length = read.request->length;
+    part.buffer = read.request->buffer;
+    part.tag = read.request->tag;
+    return part;
+}
+
+// Starts with the first of the sorted reads and grows while the next one is
+// close enough. Returns the end of the reads it took.
+std::size_t merge_reads(Transfer& transfer, std::span<const ValidatedRequest> reads,
+                        const ClientOptions& options) {
+    constexpr std::uint64_t maximum = std::numeric_limits<std::uint64_t>::max();
+    const ValidatedRequest& head = reads.front();
+    // A local pread gains no round-trip savings from reading through gaps.
+    const std::uint64_t gap =
+        head.request->locator->resolved.backend == Backend::File ? 0 : options.coalesce_gap;
+    transfer.offset = head.absolute_offset;
+    transfer.parts.push_back(part_of(head, transfer.offset));
+    std::uint64_t last_byte = head.last_byte;
+    std::uint64_t useful_bytes = head.request->length;
+    std::size_t taken = 1;
+    for (; options.coalesce_gap > 0 && taken < reads.size(); ++taken) {
+        const ValidatedRequest& next = reads[taken];
+        if (!same_resource(*head.request, *next.request) ||
+            transfer.parts.size() == options.coalesce_parts)
+            break;
+        if (next.absolute_offset > last_byte && next.absolute_offset - last_byte - 1 > gap)
+            break;
+        const std::uint64_t merged_last = std::max(last_byte, next.last_byte);
+        // The length of the whole 64-bit range does not fit in 64 bits.
+        if (merged_last - transfer.offset == maximum)
+            break;
+        const std::uint64_t merged_length = merged_last - transfer.offset + 1;
+        const std::uint64_t merged_useful = next.request->length > maximum - useful_bytes
+                                                ? maximum
+                                                : useful_bytes + next.request->length;
+        if (merged_length > options.coalesce_limit ||
+            excessive_amplification(merged_length, merged_useful, options.coalesce_amplification))
+            break;
+        transfer.parts.push_back(part_of(next, transfer.offset));
+        last_byte = merged_last;
+        useful_bytes = merged_useful;
+    }
+    transfer.length = last_byte - transfer.offset + 1;
+    transfer.scattered = transfer.parts.size() != 1;
+    return taken;
+}
+
 } // namespace
 
 TransferPlan plan_transfers(BatchCore& batch, std::span<const Request> requests,
@@ -89,29 +147,17 @@ TransferPlan plan_transfers(BatchCore& batch, std::span<const Request> requests,
 
     std::vector<ValidatedRequest> valid;
     valid.reserve(requests.size());
-
     for (const Request& request : requests) {
-        if (request.locator->resolved.backend == Backend::File && !request.if_match.empty()) {
-            Completion completion{};
-            completion.tag = request.tag;
-            completion.status = KARU_ERR_UNSUPPORTED;
-            completion.buffer = request.buffer;
-            completion.detail = request.locator->resolved.canonical_uri +
-                                ": ETag preconditions are not available for local files";
-            plan.immediate.push_back(std::move(completion));
-            continue;
-        }
+        const Resolved& resolved = request.locator->resolved;
         std::string detail;
-        auto checked = validate(request, detail);
-        if (checked) {
+        if (resolved.backend == Backend::File && !request.if_match.empty()) {
+            plan.immediate.push_back(refused(
+                request, KARU_ERR_UNSUPPORTED,
+                resolved.canonical_uri + ": ETag preconditions are not available for local files"));
+        } else if (const auto checked = validate(request, detail)) {
             valid.push_back(*checked);
         } else {
-            Completion completion{};
-            completion.tag = request.tag;
-            completion.status = KARU_ERR_RANGE;
-            completion.buffer = request.buffer;
-            completion.detail = std::move(detail);
-            plan.immediate.push_back(std::move(completion));
+            plan.immediate.push_back(refused(request, KARU_ERR_RANGE, std::move(detail)));
         }
     }
 
@@ -124,82 +170,32 @@ TransferPlan plan_transfers(BatchCore& batch, std::span<const Request> requests,
                          return left.absolute_offset < right.absolute_offset;
                      });
 
-    std::shared_ptr<const Locator> shared_locator;
-    for (std::size_t first = 0; first < valid.size();) {
-        const auto& head = valid[first];
-        if (!shared_locator ||
-            shared_locator->resolved.backend != head.request->locator->resolved.backend ||
-            shared_locator->resolved.canonical_uri !=
-                head.request->locator->resolved.canonical_uri) {
-            shared_locator = std::make_shared<Locator>(*head.request->locator);
+    // Transfers of one object share a copy of its locator.
+    std::shared_ptr<const Locator> locator;
+    for (std::span<const ValidatedRequest> left(valid); !left.empty();) {
+        const Request& head = *left.front().request;
+        const Resolved& resolved = head.locator->resolved;
+        if (!locator || locator->resolved.backend != resolved.backend ||
+            locator->resolved.canonical_uri != resolved.canonical_uri) {
+            locator = std::make_shared<Locator>(*head.locator);
         }
         auto transfer = std::make_unique<Transfer>();
         transfer->batch = &batch;
-        transfer->locator = shared_locator;
-        transfer->offset = head.absolute_offset;
-        transfer->length = head.request->length;
-        transfer->if_match = head.request->if_match;
-        if (head.request->locator->resolved.backend != Backend::File)
+        transfer->locator = locator;
+        transfer->if_match = head.if_match;
+        transfer->object_size = head.object_size;
+        if (resolved.backend != Backend::File)
             transfer->exchange = std::make_unique<HttpExchange>();
-        Part first_part{};
-        first_part.length = head.request->length;
-        first_part.buffer = head.request->buffer;
-        first_part.tag = head.request->tag;
-        transfer->parts.push_back(std::move(first_part));
-
-        std::uint64_t last_byte = head.last_byte;
-        std::uint64_t useful_bytes = head.request->length;
-        std::size_t next = first + 1;
-        // A local pread gains no round-trip savings from reading through gaps.
-        const std::uint64_t coalesce_gap =
-            head.request->locator->resolved.backend == Backend::File ? 0 : options.coalesce_gap;
-        while (options.coalesce_gap > 0 && next < valid.size()) {
-            const auto& candidate = valid[next];
-            if (!same_resource(*head.request, *candidate.request)) {
-                break;
-            }
-            if (candidate.absolute_offset > last_byte) {
-                const std::uint64_t distance = candidate.absolute_offset - last_byte;
-                if (distance - 1 > coalesce_gap)
-                    break;
-            }
-            const std::uint64_t merged_last = std::max(last_byte, candidate.last_byte);
-            if (merged_last - transfer->offset == std::numeric_limits<std::uint64_t>::max())
-                break;
-            const std::uint64_t merged_length = merged_last - transfer->offset + 1;
-            const std::uint64_t merged_useful =
-                candidate.request->length > std::numeric_limits<std::uint64_t>::max() - useful_bytes
-                    ? std::numeric_limits<std::uint64_t>::max()
-                    : useful_bytes + candidate.request->length;
-            if (transfer->parts.size() == options.coalesce_parts ||
-                merged_length > options.coalesce_limit ||
-                excessive_amplification(merged_length, merged_useful,
-                                        options.coalesce_amplification)) {
-                break;
-            }
-            Part part{};
-            part.relative_offset = candidate.absolute_offset - transfer->offset;
-            part.length = candidate.request->length;
-            part.buffer = candidate.request->buffer;
-            part.tag = candidate.request->tag;
-            transfer->parts.push_back(std::move(part));
-            last_byte = merged_last;
-            useful_bytes = merged_useful;
-            ++next;
-        }
-        transfer->length = last_byte - transfer->offset + 1;
+        left = left.subspan(merge_reads(*transfer, left, options));
 
         for (Part& part : transfer->parts) {
             if (!allocate_part(part)) {
+                set_error("out of memory allocating a read buffer");
                 status = KARU_ERR_NOMEM;
                 return plan;
             }
         }
-        transfer->scattered = transfer->parts.size() != 1 ||
-                              transfer->parts.front().relative_offset != 0 ||
-                              transfer->parts.front().length != transfer->length;
         plan.transfers.push_back(std::move(transfer));
-        first = next;
     }
     return plan;
 }

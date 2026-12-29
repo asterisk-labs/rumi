@@ -5,6 +5,7 @@
 #include "locator.hpp"
 #include "platform.hpp"
 #include "runtime/engine.hpp"
+#include "runtime/local_file.hpp"
 #include "text.hpp"
 
 #include <algorithm>
@@ -28,182 +29,230 @@ void add_saturated(std::uint64_t& destination, std::uint64_t value) {
         destination += value;
 }
 
-karu_status output_error(std::string_view destination, std::string_view action,
-                         const std::error_code& error) {
-    set_error(concat(destination, ": cannot ", action, ": ", error.message()));
-    return KARU_ERR_IO;
+// Takes karu_batch_stats and transport::RangeStats, which name these counters alike.
+template <typename Stats> void add_stats(DownloadSummary& summary, const Stats& stats) {
+    add_saturated(summary.received_bytes, stats.received_bytes);
+    add_saturated(summary.retries, stats.retries);
+    add_saturated(summary.throttled, stats.throttled);
+    add_saturated(summary.new_connections, stats.new_connections);
+    add_saturated(summary.resumed, stats.resumed);
+    add_saturated(summary.credential_refreshes, stats.credential_refreshes);
 }
 
-struct DownloadPart {
-    std::uint64_t offset = 0;
-    std::size_t length = 0;
+// The temporary file, with the byte count and progress callback that go with each write.
+class Output {
+  public:
+    Output(std::string_view destination, const DownloadSettings& settings, DownloadSummary& summary)
+        : destination_(destination), settings_(settings), summary_(summary) {}
+
+    karu_status create() {
+        const std::error_code error = file_.create_near(destination_, settings_.overwrite);
+        if (error == std::errc::file_exists) {
+            set_error(concat(destination_, ": destination already exists"));
+            return KARU_ERR_IO;
+        }
+        return report("create temporary output", error);
+    }
+
+    // Reserves the final size, known once the source has been probed.
+    karu_status resize(std::uint64_t size) {
+        summary_.size = size;
+        return report("resize temporary output", file_.resize(size));
+    }
+
+    karu_status write(std::span<const std::byte> bytes, std::uint64_t offset) {
+        if (const std::error_code error = file_.write_at(bytes.data(), bytes.size(), offset))
+            return report("write temporary output", error);
+        add_saturated(summary_.downloaded, bytes.size());
+        if (settings_.progress != nullptr &&
+            settings_.progress(settings_.progress_user_data, summary_.downloaded, summary_.size) ==
+                0) {
+            set_error(concat(destination_, ": download cancelled by progress callback"));
+            return KARU_ERR_CANCELLED;
+        }
+        return KARU_OK;
+    }
+
+    karu_status publish() {
+        return report("publish downloaded file", file_.publish(settings_.overwrite));
+    }
+
+  private:
+    karu_status report(std::string_view action, const std::error_code& error) {
+        if (!error)
+            return KARU_OK;
+        set_error(concat(destination_, ": cannot ", action, ": ", error.message()));
+        return KARU_ERR_IO;
+    }
+
+    std::string_view destination_;
+    const DownloadSettings& settings_;
+    DownloadSummary& summary_;
+    os::OutputFile file_;
 };
+
+// Copies through one descriptor, so a source replaced meanwhile is still copied whole.
+karu_status copy_local(const Resolved& source, Output& output, const DownloadSettings& settings,
+                       DownloadSummary& summary) {
+    LocalFile file;
+    if (const karu_status status = file.open(source); status != KARU_OK)
+        return status;
+    if (const karu_status status = output.resize(file.size()); status != KARU_OK)
+        return status;
+    std::vector<std::byte> buffer(
+        static_cast<std::size_t>(std::min(settings.chunk_size, file.size())));
+    for (std::uint64_t offset = 0; offset < file.size(); offset += buffer.size()) {
+        const auto chunk = std::span(buffer).first(
+            static_cast<std::size_t>(std::min<std::uint64_t>(buffer.size(), file.size() - offset)));
+        if (const karu_status status = file.read(offset, chunk); status != KARU_OK)
+            return status;
+        add_saturated(summary.received_bytes, chunk.size());
+        if (const karu_status status = output.write(chunk, offset); status != KARU_OK)
+            return status;
+    }
+    return KARU_OK;
+}
 
 struct BatchDeleter {
     void operator()(karu_batch* batch) const { karu_batch_free(batch); }
 };
 
+// One chunk in flight.
 struct Slot {
-    explicit Slot(std::size_t capacity) : buffer(capacity) {}
-
     std::vector<std::byte> buffer;
-    DownloadPart part;
+    std::uint64_t offset = 0;
+    std::size_t length = 0;
     std::unique_ptr<karu_batch, BatchDeleter> batch;
 };
 
-void add_stats(DownloadSummary& summary, const karu_batch_stats& stats) {
-    add_saturated(summary.received_bytes, stats.received_bytes);
-    add_saturated(summary.retries, stats.retries);
-    add_saturated(summary.throttled, stats.throttled);
-    add_saturated(summary.new_connections, stats.new_connections);
-    add_saturated(summary.resumed, stats.resumed);
-    add_saturated(summary.credential_refreshes, stats.credential_refreshes);
-}
+// The chunks after the probe, a bounded number of them at a time.
+class ChunkWindow {
+  public:
+    ChunkWindow(karu_client* client, const Locator& locator, const ObjectState& object,
+                std::uint64_t first, const DownloadSettings& settings)
+        : client_(client), locator_(locator), object_(object), next_(first),
+          chunk_size_(std::min(settings.chunk_size, object.size - first)) {
+        const std::uint64_t remaining = object.size - first;
+        const std::uint64_t chunks = remaining == 0 ? 0 : 1 + (remaining - 1) / chunk_size_;
+        slots_.resize(static_cast<std::size_t>(std::min(settings.parallelism, chunks)));
+        for (Slot& slot : slots_)
+            slot.buffer.resize(static_cast<std::size_t>(chunk_size_));
+    }
 
-void add_stats(DownloadSummary& summary, const transport::RangeStats& stats) {
-    add_saturated(summary.received_bytes, stats.received_bytes);
-    add_saturated(summary.retries, stats.retries);
-    add_saturated(summary.throttled, stats.throttled);
-    add_saturated(summary.new_connections, stats.new_connections);
-    add_saturated(summary.resumed, stats.resumed);
-    add_saturated(summary.credential_refreshes, stats.credential_refreshes);
+    karu_status run(Output& output, DownloadSummary& summary) {
+        for (Slot& slot : slots_) {
+            if (const karu_status status = submit(slot); status != KARU_OK)
+                return status;
+        }
+        // Start each pass after the last finished slot, so none is always first.
+        std::size_t start = 0;
+        for (std::size_t active = slots_.size(); active > 0;) {
+            bool waited = false;
+            const std::size_t pass = start++;
+            for (std::size_t step = 0; step < slots_.size(); ++step) {
+                Slot& slot = slots_[(pass + step) % slots_.size()];
+                if (!slot.batch)
+                    continue;
+                karu_done done{};
+                const karu_status waiting =
+                    karu_batch_next(slot.batch.get(), &done, waited ? 0 : 10);
+                waited = true;
+                if (waiting == KARU_TIMEOUT)
+                    continue;
+                if (waiting != KARU_OK)
+                    return waiting;
+                if (done.status != KARU_OK)
+                    return done.status;
+                if (const karu_status status = finish(slot, output, summary); status != KARU_OK)
+                    return status;
+                start = pass + step + 1;
+                if (next_ == object_.size) {
+                    --active;
+                } else if (const karu_status status = submit(slot); status != KARU_OK) {
+                    return status;
+                }
+            }
+        }
+        return KARU_OK;
+    }
+
+  private:
+    karu_status submit(Slot& slot) {
+        slot.offset = next_;
+        slot.length = static_cast<std::size_t>(std::min(chunk_size_, object_.size - next_));
+        next_ += slot.length;
+        const Request request{.locator = &locator_,
+                              .offset = slot.offset,
+                              .length = slot.length,
+                              .buffer = slot.buffer.data(),
+                              .tag = nullptr,
+                              .if_match = object_.etag,
+                              .object_size = object_.total};
+        auto engine = client_->acquire_engine();
+        karu_status status = KARU_OK;
+        auto batch =
+            engine->submit(std::span(&request, 1), client_->config.client_options(), status);
+        if (status != KARU_OK)
+            return status;
+        batch->owner = std::move(engine);
+        slot.batch.reset(batch.release());
+        return KARU_OK;
+    }
+
+    karu_status finish(Slot& slot, Output& output, DownloadSummary& summary) {
+        karu_batch_stats stats = KARU_BATCH_STATS_INIT;
+        if (const karu_status status = karu_batch_get_stats(slot.batch.get(), &stats);
+            status != KARU_OK) {
+            return status;
+        }
+        add_stats(summary, stats);
+        slot.batch.reset();
+        return output.write(std::span(slot.buffer).first(slot.length), slot.offset);
+    }
+
+    karu_client* client_;
+    const Locator& locator_;
+    const ObjectState& object_;
+    std::uint64_t next_;
+    std::uint64_t chunk_size_;
+    std::vector<Slot> slots_;
+};
+
+karu_status fetch_remote(karu_client* client, const Locator& locator, Output& output,
+                         const DownloadSettings& settings, DownloadSummary& summary) {
+    std::vector<std::byte> probe(
+        static_cast<std::size_t>(std::min(settings.chunk_size, kProbeSize)));
+    ObjectState object;
+    transport::RangeStats probe_stats;
+    if (const karu_status status =
+            client->acquire_engine()->read_ends(locator, probe, {}, object, &probe_stats);
+        status != KARU_OK) {
+        return status;
+    }
+    add_stats(summary, probe_stats);
+    summary.etag = object.etag;
+    if (const karu_status status = output.resize(object.size); status != KARU_OK)
+        return status;
+
+    probe.resize(static_cast<std::size_t>(std::min<std::uint64_t>(probe.size(), object.size)));
+    if (!probe.empty()) {
+        if (const karu_status status = output.write(probe, 0); status != KARU_OK)
+            return status;
+    }
+    return ChunkWindow(client, locator, object, probe.size(), settings).run(output, summary);
 }
 
 } // namespace
 
 karu_status download(karu_client* client, const karu_locator* locator, std::string_view destination,
                      const DownloadSettings& settings, DownloadSummary& summary) {
-    os::OutputFile output;
-    if (const std::error_code error = output.create_near(destination, settings.overwrite)) {
-        if (error == std::errc::file_exists) {
-            set_error(concat(destination, ": destination already exists"));
-            return KARU_ERR_IO;
-        }
-        return output_error(destination, "create temporary output", error);
-    }
-
-    const auto probe_capacity = static_cast<std::size_t>(std::min(settings.chunk_size, kProbeSize));
-    auto probe = std::make_unique_for_overwrite<std::byte[]>(probe_capacity);
-    transport::RangeStats first_stats;
-    karu_status status =
-        client->acquire_engine()->read_ends(*locator, std::span(probe.get(), probe_capacity), {},
-                                            summary.size, summary.etag, &first_stats);
-    if (status != KARU_OK)
+    Output output(destination, settings, summary);
+    if (const karu_status status = output.create(); status != KARU_OK)
         return status;
-    add_stats(summary, first_stats);
-
-    if (const std::error_code error = output.resize(summary.size))
-        return output_error(destination, "resize temporary output", error);
-
-    const auto probe_length = static_cast<std::size_t>(
-        std::min<std::uint64_t>(static_cast<std::uint64_t>(probe_capacity), summary.size));
-    if (probe_length > 0) {
-        if (const std::error_code error = output.write_at(probe.get(), probe_length, 0))
-            return output_error(destination, "write temporary output", error);
-        summary.downloaded = probe_length;
-        if (settings.progress != nullptr &&
-            settings.progress(settings.progress_user_data, summary.downloaded, summary.size) == 0) {
-            set_error(concat(destination, ": download cancelled by progress callback"));
-            return KARU_ERR_CANCELLED;
-        }
-    }
-    probe.reset();
-
-    const std::uint64_t remaining = summary.size - probe_length;
-    const std::uint64_t chunks = remaining == 0 ? 0 : 1 + (remaining - 1) / settings.chunk_size;
-    const auto slot_count = static_cast<std::size_t>(std::min(settings.parallelism, chunks));
-    const auto slot_capacity = static_cast<std::size_t>(std::min(settings.chunk_size, remaining));
-    std::vector<std::unique_ptr<Slot>> slots;
-    slots.reserve(slot_count);
-    for (std::size_t index = 0; index < slot_count; ++index)
-        slots.push_back(std::make_unique<Slot>(slot_capacity));
-
-    const auto submit_chunk = [&](Slot& slot, std::uint64_t chunk) {
-        const std::uint64_t offset = probe_length + chunk * settings.chunk_size;
-        const auto length =
-            static_cast<std::size_t>(std::min(settings.chunk_size, summary.size - offset));
-        slot.part = DownloadPart{offset, length};
-        const karu_req request{
-            .locator = locator,
-            .offset = offset,
-            .length = length,
-            .buffer = slot.buffer.data(),
-            .tag = &slot.part,
-            .if_match = summary.etag.empty() ? nullptr : summary.etag.c_str(),
-        };
-        karu_batch* raw_batch = nullptr;
-        const karu_status submitted = karu_client_submit(client, &request, 1, &raw_batch);
-        if (submitted == KARU_OK)
-            slot.batch.reset(raw_batch);
-        return submitted;
-    };
-
-    std::uint64_t next_chunk = 0;
-    for (auto& slot : slots) {
-        status = submit_chunk(*slot, next_chunk++);
-        if (status != KARU_OK)
-            return status;
-    }
-
-    std::size_t active = slots.size();
-    std::size_t wait_cursor = 0;
-    while (active > 0) {
-        bool completed_one = false;
-        bool waited = false;
-        for (std::size_t step = 0; step < slots.size(); ++step) {
-            const std::size_t index = (wait_cursor + step) % slots.size();
-            Slot& slot = *slots[index];
-            if (!slot.batch)
-                continue;
-            karu_done done{};
-            status = karu_batch_next(slot.batch.get(), &done, waited ? 0 : 10);
-            waited = true;
-            if (status == KARU_TIMEOUT)
-                continue;
-            if (status != KARU_OK)
-                return status;
-            if (done.status != KARU_OK)
-                return done.status;
-            if (done.tag != &slot.part || done.got != slot.part.length) {
-                set_error(concat(destination, ": download completed ", done.got, " of ",
-                                 slot.part.length, " bytes at offset ", slot.part.offset));
-                return KARU_ERR_IO;
-            }
-            if (const std::error_code error =
-                    output.write_at(done.buffer, slot.part.length, slot.part.offset)) {
-                return output_error(destination, "write temporary output", error);
-            }
-            add_saturated(summary.downloaded, done.got);
-            if (settings.progress != nullptr &&
-                settings.progress(settings.progress_user_data, summary.downloaded, summary.size) ==
-                    0) {
-                set_error(concat(destination, ": download cancelled by progress callback"));
-                return KARU_ERR_CANCELLED;
-            }
-
-            karu_batch_stats stats = KARU_BATCH_STATS_INIT;
-            status = karu_batch_get_stats(slot.batch.get(), &stats);
-            if (status != KARU_OK)
-                return status;
-            add_stats(summary, stats);
-            slot.batch.reset();
-            if (next_chunk < chunks) {
-                status = submit_chunk(slot, next_chunk++);
-                if (status != KARU_OK)
-                    return status;
-            } else {
-                --active;
-            }
-            wait_cursor = (index + 1) % slots.size();
-            completed_one = true;
-        }
-        if (!completed_one)
-            wait_cursor = (wait_cursor + 1) % slots.size();
-    }
-
-    if (const std::error_code error = output.publish(settings.overwrite))
-        return output_error(destination, "publish downloaded file", error);
-    return KARU_OK;
+    const karu_status copied = locator->resolved.backend == Backend::File
+                                   ? copy_local(locator->resolved, output, settings, summary)
+                                   : fetch_remote(client, *locator, output, settings, summary);
+    return copied == KARU_OK ? output.publish() : copied;
 }
 
 } // namespace karu

@@ -3,6 +3,7 @@
 #include "text.hpp"
 
 #include <algorithm>
+#include <array>
 #include <charconv>
 #include <limits>
 
@@ -83,24 +84,6 @@ std::expected<std::string, ResolveError> percent_decode(std::string_view text,
     return result;
 }
 
-std::string percent_encode(std::string_view text, bool keep_slash) {
-    static constexpr char HEX[] = "0123456789ABCDEF";
-    std::string result;
-    result.reserve(text.size());
-    for (const char c : text) {
-        if (ascii_alnum(c) || c == '-' || c == '_' || c == '.' || c == '~' ||
-            (keep_slash && c == '/')) {
-            result.push_back(c);
-        } else {
-            const auto byte = static_cast<unsigned char>(c);
-            result.push_back('%');
-            result.push_back(HEX[byte >> 4]);
-            result.push_back(HEX[byte & 0x0f]);
-        }
-    }
-    return result;
-}
-
 std::expected<void, ResolveError> take_bytes_fragment(std::string& uri, std::uint64_t& offset,
                                                       std::uint64_t& length) {
     const std::size_t hash = uri.rfind('#');
@@ -137,155 +120,194 @@ std::expected<void, ResolveError> take_bytes_fragment(std::string& uri, std::uin
     return {};
 }
 
-std::expected<Resolved, ResolveError> terminal(std::string uri) {
-    std::uint64_t fragment_offset = 0;
-    std::uint64_t fragment_length = TO_END;
-    if (auto parsed = take_bytes_fragment(uri, fragment_offset, fragment_length); !parsed)
-        return std::unexpected(parsed.error());
-
+std::expected<Resolved, ResolveError> http_object(std::string_view uri) {
+    const std::size_t authority = uri.find("://") + 3;
+    const std::size_t end = uri.find_first_of("/?#", authority);
+    if (authority == uri.size() || end == authority)
+        return std::unexpected("HTTP URL has no authority");
     Resolved result;
-    const std::string_view input(uri);
-    auto finish = [&](Resolved value) -> std::expected<Resolved, ResolveError> {
-        if (fragment_offset != 0 || fragment_length != TO_END) {
-            if (auto applied = apply_window(value, fragment_offset, fragment_length); !applied) {
-                return std::unexpected(applied.error());
-            }
-        }
-        return value;
-    };
+    result.backend = Backend::Http;
+    result.target = uri;
+    result.canonical_uri = uri;
+    return result;
+}
 
-    if (input.starts_with("http://") || input.starts_with("https://")) {
-        const std::size_t authority = input.find("://") + 3;
-        const std::size_t end = input.find_first_of("/?#", authority);
-        if (authority == input.size() || end == authority)
-            return std::unexpected("HTTP URL has no authority");
-        result.backend = Backend::Http;
-        result.target = uri;
-        result.canonical_uri = uri;
-        return finish(std::move(result));
+std::expected<Resolved, ResolveError> source_object(std::string_view uri) {
+    constexpr std::string_view grammar = "source://account/product/key";
+    const auto account = split_object(uri.substr(9), grammar);
+    if (!account)
+        return std::unexpected(account.error());
+    if (const auto product = split_object(account->second, grammar); !product)
+        return std::unexpected(product.error());
+    if (auto checked = check_container(account->first); !checked)
+        return std::unexpected(checked.error());
+    Resolved result;
+    result.backend = Backend::Source;
+    result.container = std::string(account->first);
+    result.key = std::string(account->second);
+    result.canonical_uri = "/vsisource/" + result.container + "/" + result.key;
+    return result;
+}
+
+std::expected<Resolved, ResolveError> hugging_face_object(std::string_view uri) {
+    std::string_view rest = uri.substr(5);
+    std::string kind;
+    for (const std::string_view prefix : {"datasets/", "spaces/"}) {
+        if (rest.starts_with(prefix)) {
+            kind = std::string(prefix);
+            rest.remove_prefix(prefix.size());
+            break;
+        }
     }
-
-    auto cloud = [&](Backend backend, std::string_view rest, std::string_view grammar,
-                     std::string_view vsi,
-                     bool dfs = false) -> std::expected<Resolved, ResolveError> {
-        auto pieces = split_object(rest, grammar);
-        if (!pieces)
-            return std::unexpected(pieces.error());
-        if (auto checked = check_container(pieces->first); !checked)
-            return std::unexpected(checked.error());
-        result.backend = backend;
-        result.container = std::string(pieces->first);
-        result.key = std::string(pieces->second);
-        result.azure_dfs = dfs;
-        result.canonical_uri = std::string(vsi) + result.container + "/" + result.key;
-        return finish(std::move(result));
-    };
-
-    if (input.starts_with("s3://"))
-        return cloud(Backend::S3, input.substr(5), "s3://bucket/key", "/vsis3/");
-    if (input.starts_with("gs://"))
-        return cloud(Backend::Gcs, input.substr(5), "gs://bucket/key", "/vsigs/");
-    if (input.starts_with("az://"))
-        return cloud(Backend::Azure, input.substr(5), "az://container/blob", "/vsiaz/");
-    if (input.starts_with("abfs://"))
-        return cloud(Backend::Azure, input.substr(7), "abfs://container/blob", "/vsiadls/", true);
-    if (input.starts_with("source://")) {
-        const std::string_view rest = input.substr(9);
-        auto account = split_object(rest, "source://account/product/key");
-        if (!account)
-            return std::unexpected(account.error());
-        auto product = split_object(account->second, "source://account/product/key");
-        if (!product)
-            return std::unexpected(product.error());
-        if (auto checked = check_container(account->first); !checked)
-            return std::unexpected(checked.error());
-        result.backend = Backend::Source;
-        result.container = std::string(account->first);
-        result.key = std::string(account->second);
-        result.canonical_uri = "/vsisource/" + result.container + "/" + result.key;
-        return finish(std::move(result));
-    }
-
-    if (input.starts_with("hf://")) {
-        std::string_view rest = input.substr(5);
-        std::string kind;
-        for (const std::string_view prefix : {"datasets/", "spaces/"}) {
-            if (rest.starts_with(prefix)) {
-                kind = std::string(prefix);
-                rest.remove_prefix(prefix.size());
-                break;
-            }
-        }
-        auto owner = split_object(rest, "hf://owner/name/path");
-        if (!owner)
-            return std::unexpected(owner.error());
-        auto repository = split_object(owner->second, "hf://owner/name/path");
-        if (!repository)
-            return std::unexpected(repository.error());
-        std::string_view name = repository->first;
-        std::string revision = "main";
-        if (const std::size_t at = name.find('@'); at != std::string_view::npos) {
-            // A '/' in a revision such as refs/pr/1 is written as %2F, because a
-            // bare '/' starts the file path.
-            auto decoded = percent_decode(name.substr(at + 1), "hf:// revision");
-            if (!decoded)
-                return std::unexpected(decoded.error());
-            revision = std::move(*decoded);
-            name = name.substr(0, at);
-            if (name.empty() || revision.empty())
-                return std::unexpected("hf:// has an empty repository or revision");
-        }
-        if (!hugging_face_name(owner->first) || !hugging_face_name(name)) {
-            return std::unexpected("hf:// owner and repository names have up to 96 letters, "
-                                   "digits, '.', '-' and '_'");
-        }
-        result.backend = Backend::HuggingFace;
-        result.canonical_uri = "/vsihf/" + std::string(input.substr(5));
-        result.target = "/" + kind + std::string(owner->first) + "/" + std::string(name) +
-                        "/resolve/" + percent_encode(revision, false) + "/" +
-                        encode_path(repository->second);
-        return finish(std::move(result));
-    }
-
-    if (input.starts_with("file://")) {
-        // RFC 8089: the authority names the local host, and the path is percent-encoded.
-        std::string_view path = input.substr(7);
-        const auto drive = [](std::string_view text) {
-            return text.size() >= 2 && ascii_alpha(text[0]) && text[1] == ':';
-        };
-        // file://C:/data keeps the drive letter in place of an authority.
-        const std::string_view authority =
-            drive(path) ? std::string_view{} : path.substr(0, path.find('/'));
-        if (!authority.empty() && !ascii_iequal(authority, "localhost"))
-            return std::unexpected("file:// accepts only an empty or localhost authority");
-        path.remove_prefix(authority.size());
-#ifdef _WIN32
-        // RFC 8089 E.2: file:///C:/data names C:/data.
-        if (path.starts_with('/') && drive(path.substr(1)))
-            path.remove_prefix(1);
-#endif
-        if (path.empty())
-            return std::unexpected("file:// has no path");
-        auto decoded = percent_decode(path, "file:// path");
+    auto owner = split_object(rest, "hf://owner/name/path");
+    if (!owner)
+        return std::unexpected(owner.error());
+    auto repository = split_object(owner->second, "hf://owner/name/path");
+    if (!repository)
+        return std::unexpected(repository.error());
+    std::string_view name = repository->first;
+    std::string revision = "main";
+    if (const std::size_t at = name.find('@'); at != std::string_view::npos) {
+        // A '/' in a revision such as refs/pr/1 is written as %2F, because a
+        // bare '/' starts the file path.
+        auto decoded = percent_decode(name.substr(at + 1), "hf:// revision");
         if (!decoded)
             return std::unexpected(decoded.error());
-        result.backend = Backend::File;
-        result.target = std::move(*decoded);
-        // Keep the encoded spelling so the canonical URI resolves to the same file.
-        result.canonical_uri = "file://" + std::string(path);
-        return finish(std::move(result));
+        revision = std::move(*decoded);
+        name = name.substr(0, at);
+        if (name.empty() || revision.empty())
+            return std::unexpected("hf:// has an empty repository or revision");
     }
-    if (input.find("://") != std::string_view::npos)
+    if (!hugging_face_name(owner->first) || !hugging_face_name(name)) {
+        return std::unexpected("hf:// owner and repository names have up to 96 letters, "
+                               "digits, '.', '-' and '_'");
+    }
+    Resolved result;
+    result.backend = Backend::HuggingFace;
+    result.canonical_uri = "/vsihf/" + std::string(uri.substr(5));
+    result.target = "/" + kind + std::string(owner->first) + "/" + std::string(name) + "/resolve/" +
+                    percent_encode(revision, false) + "/" + encode_path(repository->second);
+    return result;
+}
+
+std::expected<Resolved, ResolveError> file_uri(std::string_view uri) {
+    // RFC 8089: the authority names the local host, and the path is percent-encoded.
+    std::string_view path = uri.substr(7);
+    const auto drive = [](std::string_view text) {
+        return text.size() >= 2 && ascii_alpha(text[0]) && text[1] == ':';
+    };
+    // file://C:/data keeps the drive letter in place of an authority.
+    const std::string_view authority =
+        drive(path) ? std::string_view{} : path.substr(0, path.find('/'));
+    if (!authority.empty() && !ascii_iequal(authority, "localhost"))
+        return std::unexpected("file:// accepts only an empty or localhost authority");
+    path.remove_prefix(authority.size());
+#ifdef _WIN32
+    // RFC 8089 E.2: file:///C:/data names C:/data.
+    if (path.starts_with('/') && drive(path.substr(1)))
+        path.remove_prefix(1);
+#endif
+    if (path.empty())
+        return std::unexpected("file:// has no path");
+    auto decoded = percent_decode(path, "file:// path");
+    if (!decoded)
+        return std::unexpected(decoded.error());
+    Resolved result;
+    result.backend = Backend::File;
+    result.target = std::move(*decoded);
+    // Keep the encoded spelling so the canonical URI resolves to the same file.
+    result.canonical_uri = "file://" + std::string(path);
+    return result;
+}
+
+// A bucket and a key: s3://, gs://, az:// and abfs://.
+struct CloudScheme {
+    std::string_view prefix;
+    std::string_view grammar;
+    std::string_view vsi;
+    Backend backend;
+    bool azure_dfs = false;
+};
+
+constexpr std::array<CloudScheme, 4> CLOUD_SCHEMES{{
+    {"s3://", "s3://bucket/key", "/vsis3/", Backend::S3},
+    {"gs://", "gs://bucket/key", "/vsigs/", Backend::Gcs},
+    {"az://", "az://container/blob", "/vsiaz/", Backend::Azure},
+    {"abfs://", "abfs://container/blob", "/vsiadls/", Backend::Azure, true},
+}};
+
+std::expected<Resolved, ResolveError> cloud_object(std::string_view uri,
+                                                   const CloudScheme& scheme) {
+    const auto pieces = split_object(uri.substr(scheme.prefix.size()), scheme.grammar);
+    if (!pieces)
+        return std::unexpected(pieces.error());
+    if (auto checked = check_container(pieces->first); !checked)
+        return std::unexpected(checked.error());
+    Resolved result;
+    result.backend = scheme.backend;
+    result.container = std::string(pieces->first);
+    result.key = std::string(pieces->second);
+    result.azure_dfs = scheme.azure_dfs;
+    result.canonical_uri = concat(scheme.vsi, result.container, "/", result.key);
+    return result;
+}
+
+std::expected<Resolved, ResolveError> object_of(std::string_view uri) {
+    for (const CloudScheme& scheme : CLOUD_SCHEMES) {
+        if (uri.starts_with(scheme.prefix))
+            return cloud_object(uri, scheme);
+    }
+    if (uri.starts_with("http://") || uri.starts_with("https://"))
+        return http_object(uri);
+    if (uri.starts_with("source://"))
+        return source_object(uri);
+    if (uri.starts_with("hf://"))
+        return hugging_face_object(uri);
+    if (uri.starts_with("file://"))
+        return file_uri(uri);
+    if (uri.contains("://"))
         return std::unexpected("unknown scheme in '" + redact_url(uri) + "'");
-    if (input.empty())
+    if (uri.empty())
         return std::unexpected("empty path");
+    Resolved result;
     result.backend = Backend::File;
     result.target = uri;
     result.canonical_uri = uri;
-    return finish(std::move(result));
+    return result;
+}
+
+std::expected<Resolved, ResolveError> terminal(std::string uri) {
+    std::uint64_t offset = 0;
+    std::uint64_t length = TO_END;
+    if (auto parsed = take_bytes_fragment(uri, offset, length); !parsed)
+        return std::unexpected(parsed.error());
+    auto result = object_of(uri);
+    if (result && (offset != 0 || length != TO_END)) {
+        if (auto applied = apply_window(*result, offset, length); !applied)
+            return std::unexpected(applied.error());
+    }
+    return result;
 }
 
 } // namespace
+
+std::string percent_encode(std::string_view text, bool keep_slash) {
+    static constexpr char HEX[] = "0123456789ABCDEF";
+    std::string result;
+    result.reserve(text.size());
+    for (const char c : text) {
+        if (ascii_alnum(c) || c == '-' || c == '_' || c == '.' || c == '~' ||
+            (keep_slash && c == '/')) {
+            result.push_back(c);
+        } else {
+            const auto byte = static_cast<unsigned char>(c);
+            result.push_back('%');
+            result.push_back(HEX[byte >> 4]);
+            result.push_back(HEX[byte & 0x0f]);
+        }
+    }
+    return result;
+}
 
 std::string encode_path(std::string_view path) {
     return percent_encode(path, true);

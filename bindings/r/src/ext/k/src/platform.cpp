@@ -1,10 +1,10 @@
 #include "platform.hpp"
 
 #include <algorithm>
-#include <atomic>
 #include <cerrno>
 #include <cstdlib>
 #include <limits>
+#include <random>
 #include <string>
 
 #ifdef _WIN32
@@ -18,6 +18,9 @@
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#ifdef __linux__
+#include <sys/syscall.h>
+#endif
 #endif
 
 namespace karu::os {
@@ -26,6 +29,31 @@ namespace {
 // _read and _write take an unsigned int, and XNU rejects pread and pwrite
 // counts above INT_MAX. Callers loop on short transfers.
 constexpr std::size_t MAX_TRANSFER = std::size_t{1} << 30;
+
+// A short name: destination plus a suffix can exceed the filesystem's limit.
+std::filesystem::path temporary_beside(const std::filesystem::path& destination) {
+    std::random_device random;
+    return destination.parent_path() /
+           (".karu-" + std::to_string(random()) + "-" + std::to_string(random()) + ".part");
+}
+
+#ifndef _WIN32
+// Renames unless the target exists, or fails where the filesystem cannot.
+int rename_exclusive(const char* source, const char* target) {
+#if defined(__APPLE__)
+    return ::renamex_np(source, target, RENAME_EXCL);
+#elif defined(SYS_renameat2)
+    constexpr unsigned int NO_REPLACE = 1; // RENAME_NOREPLACE, absent from old headers
+    return static_cast<int>(
+        ::syscall(SYS_renameat2, AT_FDCWD, source, AT_FDCWD, target, NO_REPLACE));
+#else
+    static_cast<void>(source);
+    static_cast<void>(target);
+    errno = ENOSYS;
+    return -1;
+#endif
+}
+#endif
 
 } // namespace
 
@@ -76,14 +104,6 @@ std::string environment(const char* name) {
 #else
     const char* value = std::getenv(name);
     return value == nullptr ? std::string() : std::string(value);
-#endif
-}
-
-std::time_t timegm(std::tm& tm) {
-#ifdef _WIN32
-    return ::_mkgmtime(&tm);
-#else
-    return ::timegm(&tm);
 #endif
 }
 
@@ -159,6 +179,20 @@ std::error_code File::open(std::string_view utf8_path) {
     return {};
 }
 
+std::expected<std::uint64_t, std::error_code> File::size() const {
+#ifdef _WIN32
+    const std::int64_t size = ::_filelengthi64(fd_);
+    if (size < 0)
+        return std::unexpected(std::error_code(errno, std::generic_category()));
+    return static_cast<std::uint64_t>(size);
+#else
+    struct stat status{};
+    if (::fstat(fd_, &status) != 0)
+        return std::unexpected(std::error_code(errno, std::generic_category()));
+    return static_cast<std::uint64_t>(status.st_size);
+#endif
+}
+
 std::expected<std::size_t, std::error_code> File::read_at(void* buf, std::size_t n,
                                                           std::uint64_t offset) {
     if (fd_ < 0)
@@ -210,45 +244,37 @@ std::error_code OutputFile::create_near(std::string_view utf8_destination, bool 
     if (destination_.empty())
         return std::make_error_code(std::errc::invalid_argument);
 
-    if (!overwrite) {
-        std::error_code exists_error;
-        const std::filesystem::file_status destination_status =
-            std::filesystem::symlink_status(long_path(destination_), exists_error);
-        if (exists_error && exists_error != std::errc::no_such_file_or_directory)
-            return exists_error;
-        if (!exists_error && std::filesystem::exists(destination_status))
+    // Refuse here what publish() would refuse after the whole transfer.
+    std::error_code status_error;
+    const std::filesystem::file_status existing =
+        std::filesystem::symlink_status(long_path(destination_), status_error);
+    if (std::filesystem::exists(existing)) {
+        if (!overwrite)
             return std::make_error_code(std::errc::file_exists);
+        if (std::filesystem::is_directory(existing))
+            return std::make_error_code(std::errc::is_a_directory);
+        if (!std::filesystem::is_regular_file(existing) && !std::filesystem::is_symlink(existing))
+            return std::make_error_code(std::errc::invalid_argument);
+    } else if (existing.type() != std::filesystem::file_type::not_found) {
+        return status_error;
     }
 
-    static std::atomic<std::uint64_t> next{0};
-    for (int attempt = 0; attempt < 100; ++attempt) {
-        temporary_ = destination_;
-        temporary_ += ".karu.part." + std::to_string(pid()) + "." +
-                      std::to_string(next.fetch_add(1, std::memory_order_relaxed));
+    temporary_ = temporary_beside(destination_);
 #ifdef _WIN32
-        errno_t error = ::_wsopen_s(&fd_, long_path(temporary_).c_str(),
-                                    _O_WRONLY | _O_CREAT | _O_EXCL | _O_BINARY | _O_NOINHERIT,
-                                    _SH_DENYNO, _S_IREAD | _S_IWRITE);
-        if (error == 0)
-            return {};
+    const errno_t error = ::_wsopen_s(&fd_, long_path(temporary_).c_str(),
+                                      _O_WRONLY | _O_CREAT | _O_EXCL | _O_BINARY | _O_NOINHERIT,
+                                      _SH_DENYNO, _S_IREAD | _S_IWRITE);
+    if (error != 0)
         fd_ = -1;
-        if (error != EEXIST) {
-            temporary_.clear();
-            return {static_cast<int>(error), std::generic_category()};
-        }
 #else
-        fd_ = ::open(temporary_.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0666);
-        if (fd_ >= 0)
-            return {};
-        if (errno != EEXIST) {
-            const std::error_code error(errno, std::generic_category());
-            temporary_.clear();
-            return error;
-        }
+    fd_ = ::open(temporary_.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0666);
+    const int error = fd_ < 0 ? errno : 0;
 #endif
-    }
+    if (error == 0)
+        return {};
+    // The name belongs to another file, or to none.
     temporary_.clear();
-    return std::make_error_code(std::errc::file_exists);
+    return {static_cast<int>(error), std::generic_category()};
 }
 
 std::error_code OutputFile::resize(std::uint64_t size) {
@@ -334,25 +360,24 @@ std::error_code OutputFile::publish(bool overwrite) {
             // name must not turn a successfully published destination into failure.
             static_cast<void>(::unlink(temporary_.c_str()));
         } else {
-            const int link_errno = errno;
-            const std::error_code link_error(link_errno, std::generic_category());
-            if (!hard_links_unavailable(link_errno))
-                return link_error;
-
-            // Some mounted and removable filesystems cannot create hard links or
-            // perform an exclusive rename. Preserve the common no-replace case,
-            // then use the filesystem's atomic rename. Another process may create
-            // destination between these calls; this is the unavoidable fallback
-            // race on filesystems without a no-replace primitive.
-            std::error_code exists_error;
-            const std::filesystem::file_status destination_status =
-                std::filesystem::symlink_status(destination_, exists_error);
-            if (exists_error && exists_error != std::errc::no_such_file_or_directory)
-                return exists_error;
-            if (!exists_error && std::filesystem::exists(destination_status))
-                return std::make_error_code(std::errc::file_exists);
-            if (::rename(temporary_.c_str(), destination_.c_str()) != 0)
+            if (!hard_links_unavailable(errno))
                 return {errno, std::generic_category()};
+            if (rename_exclusive(temporary_.c_str(), destination_.c_str()) != 0) {
+                if (errno == EEXIST)
+                    return {errno, std::generic_category()};
+
+                // This filesystem has no no-replace primitive, so another process
+                // may still create destination between the check and the rename.
+                std::error_code exists_error;
+                const std::filesystem::file_status destination_status =
+                    std::filesystem::symlink_status(destination_, exists_error);
+                if (exists_error && exists_error != std::errc::no_such_file_or_directory)
+                    return exists_error;
+                if (!exists_error && std::filesystem::exists(destination_status))
+                    return std::make_error_code(std::errc::file_exists);
+                if (::rename(temporary_.c_str(), destination_.c_str()) != 0)
+                    return {errno, std::generic_category()};
+            }
         }
     }
 #endif

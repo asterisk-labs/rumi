@@ -107,6 +107,10 @@ bool valid_aws_region(std::string_view region) noexcept {
     });
 }
 
+std::string_view aws_dns_suffix(std::string_view region) noexcept {
+    return region.starts_with("cn-") ? "amazonaws.com.cn" : "amazonaws.com";
+}
+
 bool virtual_host_bucket(std::string_view bucket) noexcept {
     if (bucket.size() < 3 || bucket.size() > 63)
         return false;

@@ -14,7 +14,10 @@ std::expected<std::string, RequestError> hugging_face_token(const ConfigSnapshot
     if (token_path.empty())
         return std::string{};
 
-    auto exists = path_exists(token_path, "Hugging Face token");
+    const bool named =
+        config.has_option(path, "HF_TOKEN_PATH") || config.has_option(path, "HF_HOME");
+    auto exists = path_exists(token_path, "Hugging Face token",
+                              named ? PathSource::named : PathSource::standard);
     if (!exists)
         return std::unexpected(exists.error());
     if (!*exists)

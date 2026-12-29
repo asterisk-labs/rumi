@@ -16,6 +16,7 @@
 #include <limits>
 #include <memory>
 #include <new>
+#include <span>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -82,15 +83,17 @@ std::vector<karu::Request> convert_requests(const karu_req* requests, std::size_
     return converted;
 }
 
-void store_object_info(karu_object_info* out, std::uint64_t size, const std::string& etag) {
-    out->size = size;
-    if (out->struct_size >= offsetof(karu_object_info, etag) + sizeof(out->etag)) {
-        // Return an empty ETag rather than a truncated, unusable validator.
-        const bool fits = etag.size() < sizeof(out->etag);
-        if (fits)
-            std::memcpy(out->etag, etag.data(), etag.size());
-        out->etag[fits ? etag.size() : 0] = '\0';
-    }
+// An empty ETag is returned rather than a truncated, unusable validator.
+void store_etag(std::span<char> out, std::string_view etag) {
+    const std::size_t length = etag.size() < out.size() ? etag.size() : 0;
+    std::memcpy(out.data(), etag.data(), length);
+    out[length] = '\0';
+}
+
+void store_object_info(karu_object_info* out, const karu::ObjectState& object) {
+    out->size = object.size;
+    if (out->struct_size >= offsetof(karu_object_info, etag) + sizeof(out->etag))
+        store_etag(out->etag, object.etag);
 }
 
 bool download_options(const karu_download_options* options, karu::DownloadSettings& result) {
@@ -162,12 +165,8 @@ void store_download_result(karu_download_result* out, const karu::DownloadSummar
                   sizeof(out->credential_refreshes))) {
         out->credential_refreshes = summary.credential_refreshes;
     }
-    if (available(offsetof(karu_download_result, etag), sizeof(out->etag))) {
-        const bool fits = summary.etag.size() < sizeof(out->etag);
-        if (fits)
-            std::memcpy(out->etag, summary.etag.data(), summary.etag.size());
-        out->etag[fits ? summary.etag.size() : 0] = '\0';
-    }
+    if (available(offsetof(karu_download_result, etag), sizeof(out->etag)))
+        store_etag(out->etag, summary.etag);
 }
 
 bool submit_options(const karu::ClientOptions& defaults, const karu_submit_options* overrides,
@@ -574,12 +573,11 @@ karu_status karu_client_stat(karu_client* client, const karu_locator* locator,
         return KARU_ERR_INVALID;
     }
     try {
-        std::uint64_t size = 0;
-        std::string etag;
-        const karu_status status = client->acquire_engine()->object_info(*locator, size, etag);
+        karu::ObjectState object;
+        const karu_status status = client->acquire_engine()->object_info(*locator, object);
         if (status != KARU_OK)
             return status;
-        store_object_info(out, size, etag);
+        store_object_info(out, object);
         return KARU_OK;
     } catch (...) {
         return exception_status("karu_client_stat");
@@ -606,14 +604,13 @@ karu_status karu_client_read_ends(karu_client* client, const karu_locator* locat
         return KARU_ERR_INVALID;
     }
     try {
-        std::uint64_t size = 0;
-        std::string etag;
+        karu::ObjectState object;
         const karu_status status = client->acquire_engine()->read_ends(
             *locator, {static_cast<std::byte*>(head), static_cast<std::size_t>(head_length)},
-            {static_cast<std::byte*>(tail), static_cast<std::size_t>(tail_length)}, size, etag);
+            {static_cast<std::byte*>(tail), static_cast<std::size_t>(tail_length)}, object);
         if (status != KARU_OK)
             return status;
-        store_object_info(out, size, etag);
+        store_object_info(out, object);
         return KARU_OK;
     } catch (...) {
         return exception_status("karu_client_read_ends");

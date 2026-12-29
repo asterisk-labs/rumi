@@ -4,6 +4,15 @@ Notable user-visible changes are recorded here.
 
 ## [Unreleased]
 
+### Security
+
+- Malformed or conflicting `Content-Range` headers are refused before any byte is stored.
+
+### Changed
+
+- Rumi now builds with Karu 0.7.0.
+- Some AWS and Azure credentials are now chosen in a different order, as listed in the Karu changelog.
+
 ## [0.37.0] - 2026-12-21
 
 ### Added

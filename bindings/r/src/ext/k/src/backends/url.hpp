@@ -26,6 +26,11 @@ http_endpoint(std::string endpoint, std::string_view option, bool use_https = tr
 [[nodiscard]] std::string append_object(const std::string& endpoint, std::string_view container,
                                         std::string_view key);
 [[nodiscard]] std::string form_encode(std::string_view text);
+// The lowercase host of an authority, without its port or IPv6 brackets. Empty
+// when the brackets are malformed.
+[[nodiscard]] std::string authority_host(std::string_view authority);
+// Whether the host is this machine or a link-local service such as instance metadata.
+[[nodiscard]] bool is_local_host(std::string_view host) noexcept;
 
 } // namespace karu::backends
 

@@ -4,7 +4,6 @@
 
 #include <cstddef>
 #include <cstdint>
-#include <ctime>
 #include <expected>
 #include <filesystem>
 #include <string>
@@ -19,9 +18,6 @@ int pid();
 // reads the process environment, so a value set after load by another C runtime,
 // such as the one Python or R uses, is seen.
 std::string environment(const char* name);
-
-// UTC broken-down time to Unix time.
-std::time_t timegm(std::tm& tm);
 
 // karu's paths are UTF-8 everywhere; Windows wants them wide.
 std::filesystem::path path_from_utf8(std::string_view utf8);
@@ -49,6 +45,8 @@ class File {
     File& operator=(const File&) = delete;
 
     std::error_code open(std::string_view utf8_path);
+    // The size of the open file, whatever its path names now.
+    std::expected<std::uint64_t, std::error_code> size() const;
     // Bytes read; zero at end of file.
     std::expected<std::size_t, std::error_code> read_at(void* buf, std::size_t n,
                                                         std::uint64_t offset);

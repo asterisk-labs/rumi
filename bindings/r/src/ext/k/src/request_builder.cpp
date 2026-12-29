@@ -3,7 +3,9 @@
 #include "backends/contract.hpp"
 #include "backends/credentials.hpp"
 #include "backends/s3_signing.hpp"
+#include "text.hpp"
 
+#include <algorithm>
 #include <ctime>
 
 namespace karu {
@@ -28,6 +30,12 @@ void apply_http_options(const ConfigSnapshot& config, PreparedRequest& request) 
 
 } // namespace
 
+RequestError credential_error(const Locator& locator, const RequestError& error) {
+    return {error.status, error.message.empty()
+                              ? std::string{}
+                              : concat(locator.resolved.canonical_uri, ": ", error.message)};
+}
+
 std::expected<PreparedRequest, RequestError>
 RequestBuilder::prepare(const Locator& locator, std::uint64_t first, std::uint64_t length,
                         std::string_view region_hint, std::string_view if_match) {
@@ -35,12 +43,30 @@ RequestBuilder::prepare(const Locator& locator, std::uint64_t first, std::uint64
         return std::unexpected(RequestError{KARU_ERR_RANGE, "HTTP range overflows"});
     auto credentials = resolve_credentials(locator);
     if (!credentials)
-        return std::unexpected(credentials.error());
+        return std::unexpected(credential_error(locator, credentials.error()));
     return materialize(locator, *credentials, first, length, region_hint, if_match);
 }
 
 bool RequestBuilder::needs_credentials(Backend backend) noexcept {
     return backend == Backend::HuggingFace || backends::cloud_provider(backend) != nullptr;
+}
+
+bool RequestBuilder::signs(const Resolved& object, const backends::CloudProvider& provider) const {
+    if (config_.has_option(object.canonical_uri, provider.no_sign_option))
+        return !option_is_true(config_.option(object.canonical_uri, provider.no_sign_option));
+    return !provider.anonymous_by_default ||
+           config_.provider(provider.credentials_kind) != nullptr ||
+           std::ranges::any_of(provider.credential_options, [&](std::string_view option) {
+               return config_.has_option(object.canonical_uri, option);
+           });
+}
+
+std::string RequestBuilder::credential_lookup(const Locator& locator) const {
+    const Resolved& object = locator.resolved;
+    const backends::CloudProvider* provider = backends::cloud_provider(object.backend);
+    if (provider == nullptr || !signs(object, *provider))
+        return {};
+    return CredentialCache::lookup_key(config_, *provider, object.canonical_uri);
 }
 
 std::expected<ResolvedCredentials, RequestError>
@@ -62,27 +88,11 @@ RequestBuilder::resolve_credentials(const Locator& locator) {
     const backends::CloudProvider* provider = backends::cloud_provider(object.backend);
     if (provider == nullptr)
         return std::unexpected(RequestError{KARU_ERR_UNSUPPORTED, "unsupported request backend"});
-
-    const auto custom_provider = config_.provider(provider->credentials_kind);
-    bool credentials_configured = custom_provider != nullptr;
-    if (provider->anonymous_by_default && !credentials_configured) {
-        for (std::string_view option : provider->credential_options) {
-            if (config_.has_option(object.canonical_uri, option)) {
-                credentials_configured = true;
-                break;
-            }
-        }
-    }
-
-    const bool no_sign =
-        config_.has_option(object.canonical_uri, provider->no_sign_option)
-            ? option_is_true(config_.option(object.canonical_uri, provider->no_sign_option))
-            : provider->anonymous_by_default && !credentials_configured;
-    if (no_sign)
+    if (!signs(object, *provider))
         return ResolvedCredentials{};
 
     std::uint64_t generation = 0;
-    auto loaded = custom_provider
+    auto loaded = config_.provider(provider->credentials_kind) != nullptr
                       ? credentials_.custom(config_, provider->credentials_kind,
                                             object.canonical_uri, &generation)
                       : credentials_.native(config_, *provider, object.canonical_uri, &generation);
@@ -108,7 +118,7 @@ RequestBuilder::prepare_suffix(const Locator& locator, std::uint64_t length,
         return std::unexpected(RequestError{KARU_ERR_RANGE, "empty suffix range"});
     auto credentials = resolve_credentials(locator);
     if (!credentials)
-        return std::unexpected(credentials.error());
+        return std::unexpected(credential_error(locator, credentials.error()));
     return materialize_range(locator, *credentials, backends::suffix_range_header(length),
                              region_hint, if_match);
 }

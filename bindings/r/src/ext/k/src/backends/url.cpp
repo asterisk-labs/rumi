@@ -81,19 +81,29 @@ std::string append_object(const std::string& endpoint, std::string_view containe
 }
 
 std::string form_encode(std::string_view text) {
-    static constexpr char DIGITS[] = "0123456789ABCDEF";
-    std::string result;
-    for (const unsigned char c : text) {
-        if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
-            c == '-' || c == '_' || c == '.' || c == '~') {
-            result.push_back(static_cast<char>(c));
-        } else {
-            result.push_back('%');
-            result.push_back(DIGITS[c >> 4]);
-            result.push_back(DIGITS[c & 0x0f]);
-        }
-    }
-    return result;
+    return percent_encode(text, false);
+}
+
+std::string authority_host(std::string_view authority) {
+    if (!authority.starts_with('['))
+        return lower(std::string(authority.substr(0, authority.find(':'))));
+    const std::size_t closing = authority.find(']');
+    if (closing == std::string_view::npos)
+        return {};
+    const std::string_view rest = authority.substr(closing + 1);
+    if (!rest.empty() && !rest.starts_with(':'))
+        return {};
+    return lower(std::string(authority.substr(1, closing - 1)));
+}
+
+bool is_local_host(std::string_view host) noexcept {
+    // The names and unique local addresses are the ones cloud providers document.
+    const bool ipv4 = std::ranges::all_of(host, [](char c) { return ascii_digit(c) || c == '.'; });
+    const bool link_local = host.size() > 4 && host.starts_with("fe") && ascii_xdigit(host[3]) &&
+                            host[4] == ':' && std::string_view("89ab").contains(host[2]);
+    return host == "localhost" || host == "::1" || host == "metadata.google.internal" ||
+           host.starts_with("fd00:ec2:") || link_local ||
+           (ipv4 && (host.starts_with("127.") || host.starts_with("169.254.")));
 }
 
 } // namespace karu::backends

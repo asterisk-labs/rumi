@@ -44,7 +44,7 @@ std::expected<PreparedRequest, RequestError> prepare_aws(const RequestContext& r
     std::string endpoint = request.config.option(path, "AWS_S3_ENDPOINT");
     const bool default_endpoint = endpoint.empty();
     if (default_endpoint)
-        endpoint = "s3." + region + ".amazonaws.com";
+        endpoint = concat("s3.", region, ".", aws_dns_suffix(region));
     auto normalized =
         http_endpoint(std::move(endpoint), "AWS_S3_ENDPOINT",
                       option_is_true(request.config.option(path, "AWS_HTTPS", "YES")));
@@ -52,22 +52,10 @@ std::expected<PreparedRequest, RequestError> prepare_aws(const RequestContext& r
         return std::unexpected(normalized.error());
     endpoint = std::move(*normalized);
 
-    const bool no_sign = option_is_true(request.config.option(path, "AWS_NO_SIGN_REQUEST", "NO"));
-    ProviderCredentials configured;
-    const ProviderCredentials* credentials = nullptr;
-    if (!no_sign) {
-        credentials = request.credentials;
-        if (credentials == nullptr) {
-            configured.access_key_id = request.config.option(path, "AWS_ACCESS_KEY_ID");
-            configured.secret_access_key = request.config.option(path, "AWS_SECRET_ACCESS_KEY");
-            configured.session_token = request.config.option(path, "AWS_SESSION_TOKEN");
-            credentials = &configured;
-        }
-        if (credentials->access_key_id.empty() || credentials->secret_access_key.empty()) {
-            return std::unexpected(
-                RequestError{KARU_ERR_CREDENTIALS,
-                             concat(path, ": no AWS credentials; ", AWS_CREDENTIALS_REMEDY)});
-        }
+    if (request.credentials != nullptr && (request.credentials->access_key_id.empty() ||
+                                           request.credentials->secret_access_key.empty())) {
+        return std::unexpected(RequestError{
+            KARU_ERR_CREDENTIALS, concat(path, ": no AWS credentials; ", AWS_CREDENTIALS_REMEDY)});
     }
 
     const bool virtual_hosting_default = default_endpoint &&
@@ -83,8 +71,8 @@ std::expected<PreparedRequest, RequestError> prepare_aws(const RequestContext& r
                               .region = region,
                               .virtual_hosting = virtual_hosting,
                               .request_payer = request_payer};
-    auto prepared =
-        prepare_s3_get(target, credentials, request.range, request.if_match, request.signing_time);
+    auto prepared = prepare_s3_get(target, request.credentials, request.range, request.if_match,
+                                   request.signing_time);
     if (prepared)
         prepared->routing_region = region;
     return prepared;

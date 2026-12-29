@@ -79,12 +79,12 @@ template <class... Parts> [[nodiscard]] std::string concat(Parts&&... parts) {
     std::string result(url);
     const std::size_t scheme = result.find("://");
     if (scheme != std::string::npos) {
-        const std::size_t authority = scheme + 3;
-        const std::size_t authority_end = result.find_first_of("/?#", authority);
-        const std::size_t at = result.find('@', authority);
-        if (at != std::string::npos && (authority_end == std::string::npos || at < authority_end)) {
-            result.replace(authority, at - authority, "<redacted>");
-        }
+        const std::size_t begin = scheme + 3;
+        const std::string_view authority =
+            std::string_view(result).substr(begin, result.find_first_of("/?#", begin) - begin);
+        // A password may hold an unescaped @; the host follows the last one.
+        if (const std::size_t at = authority.rfind('@'); at != std::string_view::npos)
+            result.replace(begin, at, "<redacted>");
     }
     const std::size_t query = result.find('?');
     const std::size_t fragment = result.find('#');

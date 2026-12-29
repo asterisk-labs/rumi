@@ -11,8 +11,12 @@ inline constexpr std::string_view AWS_CREDENTIALS_REMEDY =
     "set AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY, install a custom provider, or set "
     "AWS_NO_SIGN_REQUEST=YES for a public object";
 
-std::expected<ProviderCredentials, RequestError> load_aws_credentials(const ConfigSnapshot& config,
-                                                                      std::string_view path);
+[[nodiscard]] std::expected<ProviderCredentials, RequestError>
+load_aws_credentials(const ConfigSnapshot& config, std::string_view path);
+// Tests replace the instance metadata service, whose address is link-local.
+[[nodiscard]] std::expected<ProviderCredentials, RequestError>
+load_aws_credentials(const ConfigSnapshot& config, std::string_view path,
+                     std::string_view metadata_service);
 
 } // namespace karu::backends
 
