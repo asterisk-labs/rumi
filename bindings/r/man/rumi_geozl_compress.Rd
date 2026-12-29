@@ -4,19 +4,49 @@
 \alias{rumi_geozl_compress}
 \title{Compress a tile}
 \usage{
-rumi_geozl_compress(x, graph)
+rumi_geozl_compress(x, chain, dtype = NULL)
 }
 \arguments{
-\item{x}{Tile samples, converted to the graph's dtype. Its shape is not
-checked against the graph, but a row predictor refuses a tile longer than
-one row that is not whole rows of the graph's width.}
+\item{x}{Tile samples, a double, integer, logical, bit64 \code{integer64} or raw
+vector or array. A raw one holds native samples of \code{dtype} already. When a
+sample has more than one byte they are its first dimension, as in
+\code{c(2, columns, rows)} for uint16.}
 
-\item{graph}{A graph from \code{\link[=rumi_geozl_graph]{rumi_geozl_graph()}}.}
+\item{chain}{A chain from \code{\link[=rumi_geozl_chain]{rumi_geozl_chain()}}.}
+
+\item{dtype}{Storage type, as \code{\link[=rumi_frames]{rumi_frames()}} takes it. terra's \code{"INT2U"} and
+GDAL's \code{"UInt16"} names are accepted too. A frame from \code{\link[=rumi_frames]{rumi_frames()}} has
+its own dtype and refuses another. For the rest it defaults to \code{"int32"}
+for integer, \code{"float64"} for double, \code{"int64"} for bit64 \code{integer64},
+\code{"uint8"} for raw and \code{"bool"} for logical input.}
 }
 \value{
 The frame, as a raw vector, ready for a \code{compressed} entry of
 \code{\link[=rumi_frames]{rumi_frames()}}.
 }
 \description{
-Compress a tile
+This is the GeoZL linked into Rumi. It writes the same bytes as the geozl
+package, which also has \code{geozl_profile()} and \code{geozl_decompress()}.
+}
+\details{
+The first dimension of \code{x} runs along a row, as in the frames of
+\code{\link[=rumi_frames]{rumi_frames()}}. A vector without dimensions is a single row, so it has no row
+above for \code{\link[=Planar]{Planar()}}.
+
+Samples are converted to \code{dtype} first. Integer types refuse values that are
+not whole or do not fit, and float types round to nearest. \code{NA} and \code{NaN} are
+stored as the value of the \code{\link[=Nodata]{Nodata()}} in the chain. Without one a float type
+stores them as NaN, and an integer type refuses them.
+
+A quantizer cuts its grid for each tile. It keeps NaN as NaN, and refuses an
+infinity that \code{\link[=Nodata]{Nodata()}} does not mark.
+
+A bad argument stops with a plain error, and so does a tile that the chain
+cannot take. Any other refusal signals a \verb{rumi_error_<kind>} condition. Every
+error has a \code{NULL} call.
+}
+\examples{
+tile <- outer(1:64, 1:64, function(x, y) 1000 + 3 * x + 2 * y)
+chain <- rumi_geozl_chain(Planar(), openzl$Zigzag(), Pfor())
+frame <- rumi_geozl_compress(tile, chain, "uint16")
 }

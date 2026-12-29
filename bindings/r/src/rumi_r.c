@@ -778,7 +778,7 @@ SEXP rumi_r_frames(SEXP x, SEXP pattern_s, SEXP tile_s, SEXP dtype_s) {
     for (int d = 0; d < at.ndim; ++d)
       INTEGER(frame_dims)[d] = (int)at.dims[at.ndim - 1 - d];
     Rf_setAttrib(frame, R_DimSymbol, frame_dims);
-    // rumi_geozl_graph() reads it, so a frame compresses as the type it is written as.
+    // rumi_geozl_compress() reads it, so a frame compresses as the type it is written as.
     Rf_setAttrib(frame, Rf_install("rumi_dtype"), dtype_s);
     SET_VECTOR_ELT(frames, (R_xlen_t)k, frame);
     UNPROTECT(2);
@@ -937,10 +937,9 @@ SEXP rumi_r_epsg_model(SEXP epsg_s) {
 
 SEXP rumi_r_geozl_pack(SEXP x, SEXP dtype_s, SEXP nodata_s);
 SEXP rumi_r_dtype_sizes(void);
-SEXP rumi_r_geozl_graph(SEXP bytes, SEXP method_s, SEXP width_s, SEXP planes_s,
-                        SEXP error_s, SEXP dtype_s, SEXP nodata_s);
-SEXP rumi_r_geozl_error(SEXP ptr);
-SEXP rumi_r_geozl_compress(SEXP ptr, SEXP bytes, SEXP dtype_s);
+SEXP rumi_r_geozl_product(SEXP name, SEXP rmse);
+SEXP rumi_r_geozl_chain_check(SEXP chain_s);
+SEXP rumi_r_geozl_compress(SEXP bytes, SEXP dims_s, SEXP dtype_s, SEXP chain_s);
 SEXP rumi_r_shutdown_pool(void);
 
 static const R_CallMethodDef calls[] = {
@@ -961,9 +960,9 @@ static const R_CallMethodDef calls[] = {
      (DL_FUNC)&rumi_r_get_checksum_verification, 0},
     {"rumi_r_geozl_pack", (DL_FUNC)&rumi_r_geozl_pack, 3},
     {"rumi_r_dtype_sizes", (DL_FUNC)&rumi_r_dtype_sizes, 0},
-    {"rumi_r_geozl_graph", (DL_FUNC)&rumi_r_geozl_graph, 7},
-    {"rumi_r_geozl_error", (DL_FUNC)&rumi_r_geozl_error, 1},
-    {"rumi_r_geozl_compress", (DL_FUNC)&rumi_r_geozl_compress, 3},
+    {"rumi_r_geozl_product", (DL_FUNC)&rumi_r_geozl_product, 2},
+    {"rumi_r_geozl_chain_check", (DL_FUNC)&rumi_r_geozl_chain_check, 1},
+    {"rumi_r_geozl_compress", (DL_FUNC)&rumi_r_geozl_compress, 4},
     {"rumi_r_shutdown_pool", (DL_FUNC)&rumi_r_shutdown_pool, 0},
     {NULL, NULL, 0}};
 

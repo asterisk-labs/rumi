@@ -211,10 +211,8 @@ test_that("a Cube takes instants or intervals, one per step", {
   cube <- array(0L, c(4, 4, 1, 2))
   frames <- rumi_frames(cube, "t b (row h) (col w) -> row col t b (h w)",
                         tile_size = 4, dtype = "uint8")
-  for (i in seq_along(frames$data)) {
-    graph <- rumi_geozl_graph(frames$data[[i]], "planar>zigzag>zstd")
-    frames$compressed[[i]] <- rumi_geozl_compress(frames$data[[i]], graph)
-  }
+  frames$compressed <- lapply(frames$data, rumi_geozl_compress,
+                              rumi_geozl_chain(openzl$Zstd()))
   path <- tempfile(fileext = ".rumi")
   on.exit(unlink(path))
 
@@ -305,8 +303,8 @@ test_that("64-bit reads warn exactly when a value does not survive as double", {
   read_one <- function(bytes, dtype) {
     frames <- rumi_frames(array(0, c(1, 1, 1)), "b (row h) (col w) -> row col b (h w)",
                           dtype = dtype)
-    graph <- rumi_geozl_graph(bytes, "planar>zigzag>zstd", width = 1, dtype = dtype)
-    frames$compressed[[1]] <- rumi_geozl_compress(bytes, graph)
+    frames$compressed[[1]] <- rumi_geozl_compress(
+      bytes, rumi_geozl_chain(openzl$Zstd()), dtype)
     path <- tempfile(fileext = ".rumi")
     on.exit(unlink(path))
     as.vector(rumi_read(path, rumi_write(path, frames, bands = "b", time = "2025-01-01")))

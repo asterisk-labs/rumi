@@ -43,18 +43,23 @@ wide <- local({
   matrix(v, 40, 48)
 })
 
+# The usual chain, after the codecs given.
+predicted <- function(..., last = openzl$Zstd())
+  rumi_geozl_chain(..., Planar(), openzl$Zigzag(), last)
+
 cases <- list(
-  lossless = list(counts, "planar>zigzag>zstd", "uint16", list()),
-  linear = list(counts, "planar>zigzag>pfor", "uint16", list(error = 3)),
-  `linear-float` = list(reflectance, "planar>zigzag>zstd", "float32",
-                        list(error = 0.01)),
-  log = list(reflectance, "planar>zigzag>zstd", "float32", list(error = "1%")),
-  sqrt = list(radiance, "planar>zigzag>zstd", "float32",
-              list(error = "SQRT:MAX_ERROR=0.5N,A=25,B=2")),
-  sentinel = list(counts, "planar>zigzag>zstd", "uint16", list(nodata = 200)),
-  nan = list(holes, "planar>zigzag>zstd", "float32", list()),
-  half = list(half, "planar>zigzag>zstd", "float16", list()),
-  int64 = list(wide, "planar>zigzag>zstd", "int64", list(nodata = -2^63))
+  lossless = list(counts, predicted(), "uint16"),
+  bands = list(counts, rumi_geozl_chain(
+    Delta(axis = 3), Med(), openzl$Zigzag(), openzl$TransposeSplit(),
+    openzl$Entropy()), "uint16"),
+  linear = list(counts, predicted(QuantLinear(3), last = Pfor()), "uint16"),
+  `linear-float` = list(reflectance, predicted(QuantLinear(0.01)), "float32"),
+  log = list(reflectance, predicted(QuantLog("1%")), "float32"),
+  sqrt = list(radiance, predicted(QuantSqrt(0.5, a = 25, b = 2)), "float32"),
+  sentinel = list(counts, predicted(Nodata(200)), "uint16"),
+  nan = list(holes, predicted(Nodata()), "float32"),
+  half = list(half, predicted(Nodata()), "float16"),
+  int64 = list(wide, predicted(Nodata(-2^63)), "int64")
 )
 
 test_that("frames match the GeoZL Python package", {
@@ -62,92 +67,97 @@ test_that("frames match the GeoZL Python package", {
     case <- cases[[name]]
     expected <- readBin(testthat::test_path("fixtures", paste0("geozl-", name, ".frame")),
                         "raw", n = 1e6)
-    graph <- do.call(rumi_geozl_graph,
-                     c(list(case[[1]], case[[2]], dtype = case[[3]]), case[[4]]))
-    expect_identical(rumi_geozl_compress(case[[1]], graph), expected, label = name)
+    expect_identical(rumi_geozl_compress(case[[1]], case[[2]], case[[3]]), expected,
+                     label = name)
   }
 })
 
-test_that("compressed frames write and read back", {
-  frames <- rumi_frames(counts, "b (row h) (col w) -> row col (b h w)",
-                        tile_size = 16, dtype = "uint16")
-  for (i in seq_along(frames$data)) {
-    graph <- rumi_geozl_graph(frames$data[[i]], "planar>zigzag>pfor",
-                              dtype = frames$dtype)
-    frames$compressed[[i]] <- rumi_geozl_compress(frames$data[[i]], graph)
-  }
+# An (x, y, band) array written to a file and read from it.
+read_back <- function(x, pattern, chain, dtype) {
+  frames <- rumi_frames(x, pattern, tile_size = 16, dtype = dtype)
+  frames$compressed <- lapply(frames$data, rumi_geozl_compress, chain)
   path <- tempfile(fileext = ".rumi")
   on.exit(unlink(path))
-  header <- rumi_write(path, frames, bands = c("B02", "B03", "B04"),
+  header <- rumi_write(path, frames, bands = paste0("B", seq_len(dim(x)[[3L]])),
                        time = "2026-01-01")
-  back <- rumi_read(path, header)
-  expect_identical(dim(back), dim(counts))
-  expect_equal(as.vector(back), as.vector(counts))
+  array(rumi_read(path, header), dim(x))
+}
 
-  bounded <- rumi_frames(array(reflectance, c(40, 48, 1)),
-                         "b (row h) (col w) -> row col b (h w)",
-                         tile_size = 16, dtype = "float32")
-  for (i in seq_along(bounded$data)) {
-    graph <- rumi_geozl_graph(bounded$data[[i]], "planar>zigzag>zstd",
-                              error = 0.01, dtype = "FLT4S")
-    bounded$compressed[[i]] <- rumi_geozl_compress(bounded$data[[i]], graph)
-  }
-  header <- rumi_write(path, bounded, bands = "B04", time = "2026-01-01")
-  back <- rumi_read(path, header)
-  expect_lte(max(abs(as.vector(back) - as.vector(reflectance))), 0.01 + 1e-7)
+test_that("compressed frames write and read back", {
+  bands_together <- "b (row h) (col w) -> row col (b h w)"
+  expect_equal(read_back(counts, bands_together, predicted(last = Pfor()), "uint16"),
+               counts)
+  image <- array(reflectance, c(40, 48, 1))
+  back <- read_back(image, "b (row h) (col w) -> row col b (h w)",
+                    predicted(QuantLinear(0.01)), "float32")
+  expect_lte(max(abs(back - image)), 0.01 + 1e-7)
+
+  # A satellite codec takes all its bands in one frame, and its rmse is that of a
+  # band.
+  g <- grid(40, 48, 12)
+  scene <- array(200 + g$b * 40 + 9 * g$x + 5 * g$y, c(40, 48, 12))
+  back <- read_back(scene, bands_together, rumi_geozl_chain(EcL2A(rmse = 20)), "uint16")
+  expect_lte(max(apply((back - scene)^2, 3, mean)), 20^2)
 })
 
 test_that("a frame compresses as the dtype rumi_frames() gave it", {
   frames <- rumi_frames(counts, "b (row h) (col w) -> row col (b h w)",
                         tile_size = 16, dtype = "uint16")
-  for (i in seq_along(frames$data)) {
-    graph <- rumi_geozl_graph(frames$data[[i]], "planar>zigzag>pfor")
-    expect_identical(graph$dtype, "uint16")
-    frames$compressed[[i]] <- rumi_geozl_compress(frames$data[[i]], graph)
-  }
-  path <- tempfile(fileext = ".rumi")
-  on.exit(unlink(path))
-  header <- rumi_write(path, frames, bands = c("B02", "B03", "B04"),
-                       time = "2026-01-01")
-  expect_equal(as.vector(rumi_read(path, header)), as.vector(counts))
-
   tile <- frames$data[[1]]
-  expect_identical(rumi_geozl_graph(tile, "planar>zigzag>zstd",
-                                    dtype = "UInt16")$dtype, "uint16")
-  expect_error(rumi_geozl_graph(tile, "planar>zigzag>zstd", dtype = "int32"),
+  expected <- rumi_geozl_compress(array(tile, dim(tile)), predicted(), "uint16")
+  expect_identical(rumi_geozl_compress(tile, predicted()), expected)
+  expect_identical(rumi_geozl_compress(tile, predicted(), "UInt16"), expected)
+  expect_error(rumi_geozl_compress(tile, predicted(), "int32"),
                "not the one rumi_frames\\(\\) gave this frame")
-  other <- rumi_geozl_graph(as.vector(tile), "planar>zigzag>zstd", width = 16,
-                            dtype = "int32")
-  expect_error(rumi_geozl_compress(tile, other), "dtype is not the graph's")
 })
 
-test_that("a graph prints its recipe and keeps its geometry", {
-  graph <- rumi_geozl_graph(counts, "planar>zigzag>zstd", dtype = "UInt16")
-  expect_s3_class(graph, "rumi_geozl_graph")
-  expect_named(graph, c("ptr", "method", "width", "planes", "dtype", "itemsize",
-                        "error", "nodata"))
-  expect_identical(graph$dtype, "uint16")
-  expect_identical(graph$itemsize, 2)
-  expect_equal(c(graph$width, graph$planes), c(40, 3))
-  expect_output(print(graph), paste("<rumi_geozl_graph> planar>zigzag>zstd, uint16,",
-                                    "row width 40, 3 planes, lossless"), fixed = TRUE)
-  one <- rumi_geozl_graph(matrix(1, 48, 4), "planar>zigzag>pfor", dtype = "UInt16")
-  expect_output(print(one), paste("<rumi_geozl_graph> planar>zigzag>pfor, uint16,",
-                                  "row width 48, 1 plane, lossless"), fixed = TRUE)
-  zero <- rumi_geozl_graph(counts, "planar>zigzag>zstd", error = 0, dtype = "uint16")
-  expect_null(zero$error)
-  expect_output(print(zero), "lossless")
-  bounded <- rumi_geozl_graph(reflectance, "planar>zigzag>zstd", error = 0.01,
-                              dtype = "float32")
-  expect_identical(bounded$error, "LINEAR:MAX_ERROR=0.01")
-  expect_identical(bounded$itemsize, 4)
-  expect_identical(rumi_geozl_graph(reflectance, "planar>zigzag>zstd", error = "1%",
-                                    dtype = "float32")$error, "LOG:MAX_ERROR=1%")
-  for (zero_error in list("0%", "LINEAR:MAX_ERROR=0", "LOG:MAX_ERROR=0.0%"))
-    expect_null(rumi_geozl_graph(reflectance, "planar>zigzag>zstd", error = zero_error,
-                                 dtype = "float32")$error)
-  expect_equal(rumi_geozl_graph(as.raw(1:12), "planar>zigzag>zstd",
-                                width = 4)$planes, 1)
+test_that("a tile is a vector or an array of any of R's types", {
+  chain <- predicted()
+  bytes <- writeBin(as.integer(counts), raw(), size = 2, endian = "little")
+  expected <- rumi_geozl_compress(counts, chain, "uint16")
+  integers <- array(as.integer(counts), dim(counts))
+  expect_identical(rumi_geozl_compress(integers, chain, "INT2U"), expected)
+  expect_identical(rumi_geozl_compress(array(bytes, c(2, dim(counts))), chain, "uint16"),
+                   expected)
+  row <- rumi_geozl_chain(Delta(), openzl$Zigzag(), Pfor())
+  expect_identical(rumi_geozl_compress(bytes, row, "uint16"),
+                   rumi_geozl_compress(as.vector(counts), row, "uint16"))
+  expect_type(rumi_geozl_compress(matrix(TRUE, 4, 4), chain), "raw")
+  expect_type(rumi_geozl_compress(matrix(raw(), 8, 0), chain), "raw")
+  # NA takes the value of Nodata, or NaN in a float tile.
+  expect_identical(
+    rumi_geozl_compress(matrix(c(1, NA, 3, 4), 2), predicted(Nodata(-1)), "int16"),
+    rumi_geozl_compress(matrix(c(1, -1, 3, 4), 2), predicted(Nodata(-1)), "int16"))
+  expect_identical(rumi_geozl_compress(matrix(c(1, NA, 3, 4), 2), chain, "float32"),
+                   rumi_geozl_compress(matrix(c(1, NaN, 3, 4), 2), chain, "float32"))
+})
+
+test_that("a bit64 integer64 keeps every digit", {
+  # 2^53 + 1, that no double holds, and -2.
+  bytes <- as.raw(c(1, 0, 0, 0, 0, 0, 0x20, 0, 0xfe, rep(0xff, 7)))
+  x <- structure(readBin(bytes, "double", 2, endian = "little"), class = "integer64")
+  chain <- rumi_geozl_chain(openzl$Zstd())
+  expected <- rumi_geozl_compress(bytes, chain, "int64")
+  expect_identical(rumi_geozl_compress(x, chain), expected)
+  frames <- rumi_frames(structure(x, dim = c(2L, 1L, 1L)),
+                        "b (row h) (col w) -> row col b (h w)")
+  expect_identical(frames$dtype, "int64")
+  expect_identical(rumi_geozl_compress(frames$data[[1]], chain), expected)
+})
+
+test_that("a chain is plain data and prints as the code that builds it", {
+  chain <- rumi_geozl_chain(Nodata(NA), Planar(axis = 2), openzl$Zigzag(), Pfor())
+  expect_identical(chain, rumi_geozl_chain(Nodata(), Planar(), openzl$Zigzag(), Pfor()))
+  expect_output(print(chain),
+                "rumi_geozl_chain(Nodata(), Planar(), openzl$Zigzag(), Pfor())", fixed = TRUE)
+  expect_identical(eval(parse(text = format(chain))), chain)
+  saved <- unserialize(serialize(chain, NULL))
+  expect_identical(rumi_geozl_compress(holes, saved), rumi_geozl_compress(holes, chain))
+
+  first <- Group(c(2, 3, 4, 8), rmse = 20)
+  second <- Group(c(5, 6, 7, 9, 11, 12), rmse = 20, predicted_by = first)
+  third <- Group(c(1, 10), rmse = 20, predicted_by = c(first, second))
+  expect_identical(EcL2A(rmse = 20), Wavelet(list(first, second, third)))
 })
 
 # The condition an expression raises, or NULL.
@@ -159,81 +169,55 @@ refusal <- function(expr) tryCatch({
 # An expected refusal and its text. The promise runs inside refusal().
 case <- function(expr, message) list(refusal(expr), message)
 
-# The texts below mirror the geozl R package, with rumi_geozl_ for geozl_. R
-# checks only what the core cannot see.
-test_that("R's argument checks use the geozl R package's words, without a call", {
-  graph <- function(...) rumi_geozl_graph(counts, "planar>zigzag>zstd", ...)
+# The texts are the geozl R package's, with Rumi's names for the calls.
+test_that("a bad argument is a plain error without a call", {
+  frame <- function(x, ..., dtype = NULL)
+    rumi_geozl_compress(x, rumi_geozl_chain(..., openzl$Zstd()), dtype)
   cases <- list(
-    case(rumi_geozl_graph(counts, "", dtype = "uint16"),
-         "`method` must be a recipe such as \"planar>zigzag>pfor\""),
-    case(rumi_geozl_graph(counts, NA_character_, dtype = "uint16"),
-         "`method` must be a recipe such as \"planar>zigzag>pfor\""),
-    case(graph(error = TRUE), "`error` must not be a logical"),
-    case(graph(error = c(1, 2)), "`error` must be a single number, percentage or recipe"),
-    case(graph(error = NA_real_), "`error` must be a single number, percentage or recipe"),
-    case(graph(error = list(1)), "`error` must be a number, percentage or recipe"),
-    case(graph(error = "5"), paste0("`error` must be a number, a percentage such as ",
-                                    "\"10%\", or a LINEAR, LOG or SQRT recipe, got \"5\"")),
-    case(graph(error = "ten"), paste0("`error` must be a number, a percentage such as ",
-                                      "\"10%\", or a LINEAR, LOG or SQRT recipe, got \"ten\"")),
-    case(graph(error = ""), paste0("`error` must be a number, a percentage such as ",
-                                   "\"10%\", or a LINEAR, LOG or SQRT recipe, got \"\"")),
-    case(graph(width = 0, dtype = "uint16"), "`width` must be a whole number of at least 1"),
-    case(graph(width = 3.7, dtype = "uint16"), "`width` must be a whole number of at least 1"),
-    case(graph(planes = NA, dtype = "uint16"), "`planes` must be a whole number of at least 1"),
-    case(graph(width = 2^32, planes = 1, dtype = "uint16"),
-         "`width` must be a whole number from 1 to 4294967295"),
-    case(rumi_geozl_graph(1:10, "planar>zigzag>zstd"), "give `width` for a vector without dim"),
-    case(graph(nodata = c(1, 2), dtype = "uint16"), "`nodata` must be a single number or NA"),
-    case(graph(nodata = "1", dtype = "uint16"), "`nodata` must be a single number or NA"),
-    case(graph(nodata = NaN, dtype = "uint16"), "a uint16 raster cannot use NaN as nodata"),
-    case(graph(nodata = NA, dtype = "int8"), "a int8 raster cannot use NaN as nodata"),
-    case(graph(nodata = 70000, dtype = "uint16"), "nodata 70000 does not fit uint16"),
-    case(graph(nodata = 0.5, dtype = "int16"), "nodata 0.5 does not fit int16"),
-    case(graph(nodata = 1e39, dtype = "float32"),
+    case(rumi_geozl_chain(), "the chain has no codecs"),
+    case(rumi_geozl_chain("planar>zigzag>zstd"),
+         "a chain takes codecs, such as Planar(), not a character"),
+    case(rumi_geozl_chain(Pfor(), openzl$Zstd()),
+         "Pfor ends a chain, and nothing goes after it"),
+    case(EcL2A("20"), "`rmse` must be a single number"),
+    case(rumi_geozl_compress(counts, "planar>zigzag>zstd"),
+         "`chain` must come from rumi_geozl_chain()"),
+    case(frame(counts, dtype = 16L), "`dtype` must be a single string"),
+    case(frame(1:9, Planar()),
+         paste("GeoZL compress failed: Planar works along an axis that a tile of 1",
+               "axis does not have. Reshape the tile or change the axis (ZL error code 30)")),
+    case(frame(counts, Nodata(), dtype = "uint16"),
+         "a uint16 tile has no NaN, so nodata needs a value"),
+    case(frame(counts, Nodata(70000), dtype = "uint16"), "nodata 70000 does not fit uint16"),
+    case(frame(counts, Nodata(0.5), dtype = "int16"), "nodata 0.5 does not fit int16"),
+    case(frame(counts, Nodata(1e39), dtype = "float32"),
          sprintf("nodata %.17g does not fit float32", 1e39)),
-    case(graph(dtype = 16L), "`dtype` must be a single string"),
-    case(rumi_geozl_compress(counts, list()), "`graph` must come from rumi_geozl_graph()"),
-    case(rumi_geozl_compress(counts, structure(list(ptr = NULL, dtype = "uint16"),
-                                               class = "rumi_geozl_graph")),
-         "`graph` must come from rumi_geozl_graph()"),
-    case(rumi_geozl_compress(counts, unserialize(serialize(graph(dtype = "uint16"), NULL))),
-         paste("this graph is no longer open; a saved graph does not survive a",
-               "new session, build it again with rumi_geozl_graph()"))
-  )
-  for (case in cases) {
-    e <- case[[1]]
-    expect_s3_class(e, "simpleError")
-    expect_identical(conditionMessage(e), case[[2]])
-    expect_null(conditionCall(e), label = case[[2]])
-  }
-  unknown <- refusal(graph(dtype = "uint12"))
-  expect_match(conditionMessage(unknown), paste0(
-    "^unknown dtype \"uint12\"; use one of uint8, .*, or terra's \\(\"INT2U\"\\) ",
-    "or GDAL's \\(\"UInt16\"\\) names$"))
-  expect_null(conditionCall(unknown))
-})
-
-test_that("the core checks the error text, geometry and dtype as an invalid request", {
-  graph <- function(...) rumi_geozl_graph(counts, "planar>zigzag>zstd", ...)
-  halves <- as.raw(seq_len(64))
-  cases <- list(
-    case(graph(error = -1), "error must not be negative, got -1"),
-    case(graph(error = Inf), "error must be finite, got Inf"),
-    case(graph(error = "ten%"), "relative error must look like \"10%\", got \"ten%\""),
-    case(graph(error = "150%"), "relative error must be between 0% and 100%, got \"150%\""),
-    case(rumi_geozl_graph(as.raw(0:255), "id>zstd", width = 16, planes = 3),
-         "3 planes do not split 256 elements into whole rows of 16"),
-    case(rumi_geozl_graph(halves, "id>zstd", width = 4, error = 0.5, dtype = "bfloat16"),
-         "the quantizers do not support dtype bfloat16"),
-    case(rumi_geozl_graph(halves, "id>zstd", width = 4, nodata = 0, dtype = "bfloat16"),
-         "nodata needs a dtype geozl knows, got bfloat16"),
-    case(rumi_geozl_graph(c(TRUE, FALSE, TRUE, TRUE), "id>zstd", width = 2, nodata = 1),
-         "nodata needs a dtype geozl knows, got bool"),
-    case(rumi_geozl_graph(matrix(1, 8, 8), "id>zstd", nodata = -1, dtype = "float16"),
+    case(frame(half, Nodata(0), dtype = "float16"),
          "a half float carries no sentinel, NaN still works on one"),
-    case(rumi_geozl_graph(as.raw(1:32), "id>zstd", width = 2, dtype = "complex128"),
-         "dtype complex128 is 16 bytes per element, an OpenZL numeric stream is 1, 2, 4 or 8")
+    case(frame(c(TRUE, FALSE), Nodata(1)), "Nodata does not take samples of dtype bool"),
+    case(frame(as.raw(1:4), QuantLinear(1), dtype = "bfloat16"),
+         "QuantLinear does not take samples of dtype bfloat16"),
+    case(frame(as.raw(1:32), dtype = "complex128"),
+         paste("dtype complex128 is 16 bytes per element, an OpenZL numeric stream is",
+               "1, 2, 4 or 8")),
+    case(frame(as.raw(0:2), dtype = "bool"), "a bool tile holds a byte other than 0 or 1"),
+    case(frame(c(1, 70000), dtype = "uint16"), "value 70000 at position 2 does not fit uint16"),
+    case(frame(c(1, 2.5), dtype = "int32"), "value 2.5 at position 2 does not fit int32"),
+    case(frame(c(1, 1e39), dtype = "float32"),
+         sprintf("value %.17g at position 2 is outside the float32 range", 1e39)),
+    case(frame(c(1, 65520), dtype = "float16"),
+         "value 65520 at position 2 is outside the float16 range"),
+    case(frame(c(1, NA), dtype = "int16"),
+         paste("`x` has NA at position 2, which int16 cannot hold. Put Nodata(value) in",
+               "the chain")),
+    case(frame(c(TRUE, NA)), "`x` has NA at position 2, which bool cannot hold"),
+    case(frame(as.raw(1:3), dtype = "uint16"),
+         "a raw vector of uint16 samples needs a length divisible by 2"),
+    case(frame(matrix(as.raw(1:12), 3), dtype = "uint16"),
+         paste("a raw array of uint16 needs 2 as its first dimension, the bytes of a",
+               "sample")),
+    case(frame(c(1i, 2i)),
+         "`x` must be a double, integer, logical or raw vector, not complex")
   )
   for (case in cases) {
     e <- case[[1]]
@@ -242,57 +226,19 @@ test_that("the core checks the error text, geometry and dtype as an invalid requ
     expect_identical(conditionMessage(e), case[[2]])
     expect_null(conditionCall(e), label = case[[2]])
   }
-  expect_identical(graph(error = 5, dtype = "uint16")$error, "LINEAR:MAX_ERROR=5")
-  g <- graph(dtype = "uint16")
-  bytes <- rumi:::.pack(counts, list(name = "uint16"), NULL)
-  mismatch <- refusal(rumi:::.rumi_call(rumi:::rumi_r_geozl_compress, g$ptr, bytes, "int16"))
-  expect_identical(conditionMessage(mismatch), "this graph was built for dtype uint16, got int16")
+  expect_error(frame(counts, dtype = "uint12"), paste0(
+    "^unknown dtype \"uint12\"; use one of uint8, .*, or terra's \\(\"INT2U\"\\) ",
+    "or GDAL's \\(\"UInt16\"\\) names$"))
+  expect_error(frame(c(1, Inf), QuantLinear(1)), "has an infinity")
 })
 
-test_that("library refusals name the call and the method", {
-  invalid <- refusal(rumi_geozl_graph(counts, "no such graph", dtype = "uint16"))
-  expect_s3_class(invalid, "simpleError")
-  expect_false(inherits(invalid, "rumi_error"))
-  expect_match(conditionMessage(invalid),
-               "^GeoZL graph failed \\(method = \"no such graph\"\\): .*\\(ZL error code [0-9]+\\)$")
-  expect_null(conditionCall(invalid))
-
-  g <- rumi_geozl_graph(reflectance, "planar>zigzag>transpose>entropy", error = 0.5,
-                        dtype = "float32")
-  outside <- refusal(rumi_geozl_compress(reflectance * 1e6, g))
-  expect_match(conditionMessage(outside),
-               "^GeoZL compress failed \\(method = \"planar>zigzag>transpose>entropy\"\\): ")
-  expect_null(conditionCall(outside))
-
-  mask <- rumi_geozl_graph(c(TRUE, FALSE, TRUE, TRUE), "planar>zigzag>zstd", width = 2)
-  expect_error(rumi_geozl_compress(as.raw(c(0, 1, 2, 0)), mask), "other than 0 or 1")
-})
-
-test_that("conversion refuses values a dtype cannot hold", {
-  open <- function(x, dtype, ...)
-    rumi_geozl_graph(x, "planar>zigzag>zstd", width = length(x), dtype = dtype, ...)
-  cases <- list(
-    case(open(c(1, 70000), "uint16"), "value 70000 at position 2 does not fit uint16"),
-    case(open(c(1, 2.5), "int32"), "value 2.5 at position 2 does not fit int32"),
-    case(open(c(1, 1e39), "float32"),
-         sprintf("value %.17g at position 2 is outside the float32 range", 1e39)),
-    case(open(c(1, 65520), "float16"), "value 65520 at position 2 is outside the float16 range"),
-    case(open(c(1, NA), "int16"),
-         "`x` has NA at position 2; an integer dtype needs `nodata` to mark it"),
-    case(open(as.raw(1:3), "uint16"), "a raw vector of uint16 samples needs a length divisible by 2"),
-    case(open(c(1i, 2i), NULL), "`x` must be a double, integer, logical or raw vector, not complex"),
-    case(open(c(TRUE, NA), NULL), "`x` has NA at position 2, which a bool dtype cannot hold")
-  )
-  for (case in cases) {
-    expect_identical(conditionMessage(case[[1]]), case[[2]])
-    expect_null(conditionCall(case[[1]]), label = case[[2]])
-  }
-  expect_s3_class(open(c(65504, -65504), "float16"), "rumi_geozl_graph")
-  expect_s3_class(open(c(-2^63, 0), "int64"), "rumi_geozl_graph")
-  expect_error(open(c(1, 2^63), "int64"), "does not fit int64")
-  expect_error(open(c(1, 2^64), "uint64"), "does not fit uint64")
-  expect_error(open(c(1, -1), "uint64"), "does not fit uint64")
-  # NA in x takes the sentinel, so it compresses as the sentinel itself.
-  g <- open(c(1, NA, 3), "int16", nodata = -1)
-  expect_identical(rumi_geozl_compress(c(1, NA, 3), g), rumi_geozl_compress(c(1, -1, 3), g))
+test_that("the ends of each type compress", {
+  chain <- rumi_geozl_chain(openzl$Zstd())
+  # -3.4028235e+38 rounds to the lowest float32.
+  for (case in list(list(c(65504, -65504), "float16"), list(-3.4028235e+38, "float32"),
+                    list(c(-2^63, 0), "int64"), list(2^64 - 2048, "uint64")))
+    expect_type(rumi_geozl_compress(case[[1]], chain, case[[2]]), "raw")
+  expect_error(rumi_geozl_compress(2^63, chain, "int64"), "does not fit int64")
+  expect_error(rumi_geozl_compress(2^64, chain, "uint64"), "does not fit uint64")
+  expect_error(rumi_geozl_compress(-1, chain, "uint64"), "does not fit uint64")
 })

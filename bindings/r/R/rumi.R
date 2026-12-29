@@ -285,7 +285,7 @@ rumi_read_many <- function(sources, headers, windows = NULL, time = NULL,
 #'   `tiles_across` and `tiles_down` give the grid. `row`, `col`, `band` and
 #'   `time` give each frame's one-based position. `band` and `time` are `NULL`
 #'   unless frames are split by that axis. Each frame carries `dtype` as its
-#'   `rumi_dtype` attribute, which [rumi_geozl_graph()] uses.
+#'   `rumi_dtype` attribute, which [rumi_geozl_compress()] uses.
 #' @export
 rumi_frames <- function(x, pattern, tile_size = 512L, dtype = NULL) {
   if (is.null(dim(x)))

@@ -44,10 +44,8 @@ test_that("a file with time outside the years 1 to 9999 is refused", {
   cube <- array(0L, c(4, 4, 1, 2))
   frames <- rumi_frames(cube, "t b (row h) (col w) -> row col t b (h w)",
                         tile_size = 4, dtype = "uint8")
-  for (i in seq_along(frames$data)) {
-    graph <- rumi_geozl_graph(frames$data[[i]], "planar>zigzag>zstd")
-    frames$compressed[[i]] <- rumi_geozl_compress(frames$data[[i]], graph)
-  }
+  frames$compressed <- lapply(frames$data, rumi_geozl_compress,
+                              rumi_geozl_chain(openzl$Zstd()))
   path <- tempfile(fileext = ".rumi")
   on.exit(unlink(path))
   header <- rumi_write(path, frames, bands = "red",

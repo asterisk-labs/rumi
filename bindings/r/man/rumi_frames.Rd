@@ -24,7 +24,7 @@ order, \code{compressed}, a list of \code{NULL} to fill, and the layout of the f
 \code{tiles_across} and \code{tiles_down} give the grid. \code{row}, \code{col}, \code{band} and
 \code{time} give each frame's one-based position. \code{band} and \code{time} are \code{NULL}
 unless frames are split by that axis. Each frame carries \code{dtype} as its
-\code{rumi_dtype} attribute, which \code{\link[=rumi_geozl_graph]{rumi_geozl_graph()}} uses.
+\code{rumi_dtype} attribute, which \code{\link[=rumi_geozl_compress]{rumi_geozl_compress()}} uses.
 }
 \description{
 The pattern names axes in C order; R holds them in reverse. For example,

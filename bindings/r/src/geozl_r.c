@@ -4,7 +4,6 @@
 
 #include "rumi/rumi.h"
 
-#include <float.h>
 #include <math.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -83,6 +82,9 @@ static int int_fits(rumi_dtype d, double v) {
   return R_FINITE(v) && v == floor(v) && v >= lo && v < hi;
 }
 
+// The limit is after rounding, as -3.4028235e+38 stands for the lowest float32.
+static int f32_overflows(double v) { return R_FINITE(v) && isinf((float)v); }
+
 // Round to IEEE half; report finite values beyond its range.
 static uint16_t f64_to_f16(double v, int *overflow) {
   *overflow = 0;
@@ -137,7 +139,7 @@ static void check_value(const rumi_dtype_info *info, double v, R_xlen_t i) {
       bad("value %.17g at position %.0f does not fit %s", v, (double)i + 1,
           info->name);
   } else if (d == RUMI_DT_FLOAT32) {
-    if (R_FINITE(v) && fabs(v) > FLT_MAX)
+    if (f32_overflows(v))
       bad("value %.17g at position %.0f is outside the float32 range", v,
           (double)i + 1);
   } else if (d == RUMI_DT_FLOAT16) {
@@ -173,12 +175,24 @@ SEXP rumi_r_geozl_pack(SEXP x, SEXP dtype_s, SEXP nodata_s) {
   const int *ix = TYPEOF(x) == REALSXP ? NULL
                   : TYPEOF(x) == INTSXP ? INTEGER(x) : LOGICAL(x);
   const double *dx = ix ? NULL : REAL(x);
+  // bit64 holds an int64 in the bytes of each double, the smallest one as NA.
+  int wide = dx != NULL && Rf_inherits(x, "integer64");
   for (R_xlen_t i = 0; i < n; ++i) {
     double v;
     int missing;
     if (ix) {
       missing = ix[i] == NA_INTEGER;
       v = missing ? NA_REAL : ix[i];
+    } else if (wide) {
+      int64_t t;
+      memcpy(&t, &dx[i], 8);
+      missing = t == INT64_MIN;
+      v = missing ? NA_REAL : (double)t;
+      // Past 2^53 the double lost digits.
+      if (!missing && (d == RUMI_DT_INT64 || (d == RUMI_DT_UINT64 && t >= 0))) {
+        memcpy(dst + (size_t)i * w, &t, 8);
+        continue;
+      }
     } else {
       v = dx[i];
       missing = ISNAN(v);
@@ -187,11 +201,11 @@ SEXP rumi_r_geozl_pack(SEXP x, SEXP dtype_s, SEXP nodata_s) {
       if (hasNodata)
         v = nodata;
       else if (d == RUMI_DT_BOOL)
-        bad("`x` has NA at position %.0f, which a bool dtype cannot hold",
+        bad("`x` has NA at position %.0f, which bool cannot hold",
             (double)i + 1);
       else if (is_int_type(d))
-        bad("`x` has NA at position %.0f; an integer dtype needs `nodata` "
-            "to mark it", (double)i + 1);
+        bad("`x` has NA at position %.0f, which %s cannot hold. Put "
+            "Nodata(value) in the chain", (double)i + 1, info->name);
     }
     check_value(info, v, i);
     store(dst + (size_t)i * w, d, v);
@@ -200,78 +214,90 @@ SEXP rumi_r_geozl_pack(SEXP x, SEXP dtype_s, SEXP nodata_s) {
   return out;
 }
 
-static void graph_finalizer(SEXP ptr) {
-  rumi_geozl_graph_close(R_ExternalPtrAddr(ptr));
-  R_ClearExternalPtr(ptr);
-}
-
-static rumi_geozl_graph *graph_of(SEXP ptr) {
-  if (TYPEOF(ptr) != EXTPTRSXP ||
-      R_ExternalPtrTag(ptr) != Rf_install("rumi_geozl_graph"))
-    bad("`graph` must come from rumi_geozl_graph()");
-  rumi_geozl_graph *g = R_ExternalPtrAddr(ptr);
-  if (g == NULL)
-    bad("this graph is no longer open; a saved graph does not survive a "
-        "new session, build it again with rumi_geozl_graph()");
-  return g;
-}
-
-static uint32_t u32_arg(SEXP s, const char *name) {
-  double v = Rf_isNumeric(s) && XLENGTH(s) == 1 ? Rf_asReal(s) : NA_REAL;
-  if (!R_FINITE(v) || v < 1 || v > 4294967295.0 || v != floor(v))
-    bad("`%s` must be a whole number from 1 to 4294967295", name);
-  return (uint32_t)v;
-}
-
-static const char *string_arg(SEXP s, const char *name) {
-  if (!Rf_isString(s) || XLENGTH(s) != 1 || STRING_ELT(s, 0) == NA_STRING)
-    bad("`%s` must be a single string", name);
-  return Rf_translateCharUTF8(STRING_ELT(s, 0));
-}
-
-// OpenZL needs a non-null pointer even for an empty stream.
-static const void *raw_samples(SEXP bytes) {
-  static const uint64_t empty = 0;
-  return XLENGTH(bytes) ? (const void *)RAW(bytes) : &empty;
-}
-
-SEXP rumi_r_geozl_graph(SEXP bytes, SEXP method_s, SEXP width_s, SEXP planes_s,
-                        SEXP error_s, SEXP dtype_s, SEXP nodata_s) {
-  const rumi_dtype_info *info = dtype_arg(dtype_s);
+// The bits of a nodata as a sample of a dtype. The core refuses a Nodata on the
+// dtypes whose values GeoZL does not read.
+static uint64_t nodata_bits(const rumi_dtype_info *info, double v) {
   rumi_dtype d = (rumi_dtype)info->code;
-  const char *method = string_arg(method_s, "method");
-  const char *error = Rf_isNull(error_s) ? NULL : string_arg(error_s, "error");
-  uint32_t width = u32_arg(width_s, "width");
-  uint32_t planes = u32_arg(planes_s, "planes");
+  if (!packs(d) || d == RUMI_DT_BOOL)
+    return 0;
+  if (ISNAN(v) && is_int_type(d))
+    bad("a %s tile has no NaN, so nodata needs a value", info->name);
+  if (!ISNAN(v) && d == RUMI_DT_FLOAT16)
+    bad("a half float carries no sentinel, NaN still works on one");
+  if (is_int_type(d) ? !int_fits(d, v)
+                     : d == RUMI_DT_FLOAT32 && f32_overflows(v))
+    bad("nodata %.17g does not fit %s", v, info->name);
+  uint64_t bits = 0;
+  store((uint8_t *)&bits, d, v);
+  return bits;
+}
 
-  // The core rejects sentinels for unsupported types; the sample is unused.
-  uint8_t sample[8] = {0};
-  const uint8_t *nodata = NULL;
-  if (!Rf_isNull(nodata_s)) {
-    double v = Rf_asReal(nodata_s);
-    if (packs(d) && d != RUMI_DT_BOOL) {
-      // The core sees only the stored sample, so the range is checked here.
-      if (ISNAN(v) && is_int_type(d))
-        bad("a %s raster cannot use NaN as nodata", info->name);
-      int outside = is_int_type(d) ? !int_fits(d, v)
-                    : d == RUMI_DT_FLOAT32 && R_FINITE(v) && fabs(v) > FLT_MAX;
-      if (!ISNAN(v) && outside)
-        bad("nodata %.17g does not fit %s", v, info->name);
-      store(sample, d, v);
+enum { CODEC_FIELDS = 9, GROUP_FIELDS = 11, GROUPS = 8, GROUP_BANDS = 8 };
+
+// A chain from the list that .fields() writes, nine numbers for each codec and
+// eleven for each of its groups.
+static const rumi_geozl_codec *chain_arg(SEXP s, const rumi_dtype_info *info,
+                                         size_t *codecs) {
+  *codecs = (size_t)XLENGTH(s);
+  rumi_geozl_codec *chain =
+      (rumi_geozl_codec *)R_alloc(*codecs, sizeof(rumi_geozl_codec));
+  for (size_t i = 0; i < *codecs; ++i) {
+    const SEXP fields = VECTOR_ELT(s, (R_xlen_t)i);
+    const double *f = REAL(fields);
+    chain[i] = (rumi_geozl_codec){
+        .kind = (int)f[0],
+        .axis = (int)f[1],
+        .error = f[2],
+        .a = f[3],
+        .b = f[4],
+        .nodata = f[0] == RUMI_GEOZL_NODATA ? nodata_bits(info, f[5]) : 0,
+        .divisor = (uint64_t)f[6],
+        .level = (int)f[7],
+        .sort = (int)f[8],
+        .numGroups = (size_t)(XLENGTH(fields) - CODEC_FIELDS) / GROUP_FIELDS,
+    };
+    f += CODEC_FIELDS;
+    // The check of the chain refuses a longer list.
+    for (size_t g = 0; g < chain[i].numGroups && g < GROUPS;
+         ++g, f += GROUP_FIELDS) {
+      rumi_geozl_group *group = &chain[i].groups[g];
+      group->numPlanes = (unsigned char)f[0];
+      for (int k = 0; k < GROUP_BANDS; ++k)
+        group->planes[k] = (unsigned char)f[1 + k];
+      group->predictedBy = (unsigned char)f[9];
+      group->rmse = f[10];
     }
-    nodata = sample;
   }
+  return chain;
+}
 
-  // Register cleanup before opening the native graph.
-  SEXP ptr = PROTECT(R_MakeExternalPtr(NULL, Rf_install("rumi_geozl_graph"), R_NilValue));
-  R_RegisterCFinalizerEx(ptr, graph_finalizer, TRUE);
-  rumi_geozl_graph *g = NULL;
-  fail(rumi_geozl_graph_open(method, d, raw_samples(bytes),
-                             (size_t)XLENGTH(bytes), width, planes, error,
-                             nodata, &g));
-  R_SetExternalPtrAddr(ptr, g);
+// The groups of a satellite in the numbers that chain_arg reads, one in each
+// column.
+SEXP rumi_r_geozl_product(SEXP name, SEXP rmse) {
+  rumi_geozl_codec codec;
+  fail(rumi_geozl_product(CHAR(STRING_ELT(name, 0)), Rf_asReal(rmse), &codec));
+  SEXP out = PROTECT(Rf_allocMatrix(REALSXP, GROUP_FIELDS, (int)codec.numGroups));
+  double *f = REAL(out);
+  for (size_t g = 0; g < codec.numGroups; ++g, f += GROUP_FIELDS) {
+    const rumi_geozl_group *group = &codec.groups[g];
+    f[0] = group->numPlanes;
+    for (int k = 0; k < GROUP_BANDS; ++k)
+      f[1 + k] = group->planes[k];
+    f[9] = group->predictedBy;
+    f[10] = group->rmse;
+  }
   UNPROTECT(1);
-  return ptr;
+  return out;
+}
+
+SEXP rumi_r_geozl_chain_check(SEXP chain_s) {
+  // The check does not look at the nodata, and a float64 holds any.
+  SEXP any = PROTECT(Rf_mkString("float64"));
+  size_t codecs;
+  const rumi_geozl_codec *chain = chain_arg(chain_s, dtype_arg(any), &codecs);
+  UNPROTECT(1);
+  fail(rumi_geozl_chain_check(chain, codecs));
+  return R_NilValue;
 }
 
 typedef struct {
@@ -291,18 +317,26 @@ static void frame_free(void *data, Rboolean jump) {
   rumi_free(((frame_copy *)data)->frame);
 }
 
-// The normalized error recipe, or NULL for lossless.
-SEXP rumi_r_geozl_error(SEXP ptr) {
-  const char *recipe = rumi_geozl_graph_error(graph_of(ptr));
-  return recipe == NULL ? R_NilValue : Rf_mkString(recipe);
-}
-
-SEXP rumi_r_geozl_compress(SEXP ptr, SEXP bytes, SEXP dtype_s) {
-  rumi_geozl_graph *g = graph_of(ptr);
-  rumi_dtype d = (rumi_dtype)dtype_arg(dtype_s)->code;
+SEXP rumi_r_geozl_compress(SEXP bytes, SEXP dims_s, SEXP dtype_s, SEXP chain_s) {
+  const rumi_dtype_info *info = dtype_arg(dtype_s);
+  size_t codecs, ndim = (size_t)XLENGTH(dims_s);
+  const rumi_geozl_codec *chain = chain_arg(chain_s, info, &codecs);
+  // C order is the reverse of R's.
+  size_t *shape = (size_t *)R_alloc(ndim, sizeof *shape);
+  double size = info->storage_bytes;
+  for (size_t i = 0; i < ndim; ++i) {
+    shape[i] = (size_t)REAL(dims_s)[ndim - 1 - i];
+    size *= (double)shape[i];
+  }
+  // The core reads as many bytes as the shape says.
+  if (size != (double)XLENGTH(bytes))
+    bad("the dimensions of `x` do not match its samples");
+  // OpenZL needs a non-null pointer even for an empty stream.
+  static const uint64_t empty = 0;
+  const void *tile = XLENGTH(bytes) ? (const void *)RAW(bytes) : &empty;
   frame_copy c = {NULL, 0};
-  fail(rumi_geozl_compress(g, d, raw_samples(bytes), (size_t)XLENGTH(bytes),
-                           &c.frame, &c.size));
+  fail(rumi_geozl_compress(chain, codecs, (rumi_dtype)info->code, shape, ndim,
+                           tile, &c.frame, &c.size));
   // Free the native frame if the R copy raises.
   return R_UnwindProtect(frame_to_r, &c, frame_free, &c, NULL);
 }
