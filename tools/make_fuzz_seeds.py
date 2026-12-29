@@ -83,16 +83,12 @@ def hostile_crs(files: pathlib.Path) -> int:
 
 
 def build(out_files: pathlib.Path, out_header: pathlib.Path) -> int:
+    chain = geozl.chain(geozl.Planar(), geozl.openzl.Zigzag(), geozl.openzl.Zstd())
     for name, shape, tile, pattern, kw in CASES:
         arr = np.arange(int(np.prod(shape)), dtype=np.uint16).reshape(shape)
         tf = rumi.frames(arr, pattern, tile)
-        graphs = {}
         for frame in tf:
-            graph = graphs.get(frame.data.shape)
-            if graph is None:
-                graph = graphs[frame.data.shape] = geozl.graph(
-                    frame.data, "planar>zigzag>zstd")
-            frame.compressed = geozl.compress(frame.data, graph=graph)
+            frame.compressed = geozl.compress(frame.data, chain)
         path = out_files / name
         days = [FIRST_DAY + dt.timedelta(days=t) for t in range(tf.time_count)]
         labels = {"bands": TEXTS[:tf.bands], "time": days}

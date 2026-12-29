@@ -12,6 +12,11 @@ import numpy as np
 import rumi
 
 
+def predicted(*first: object, last: object = None) -> geozl.Chain:
+    """Return a chain with a row predictor after the codecs given."""
+    return geozl.chain(*first, geozl.Planar(), geozl.openzl.Zigzag(), last or geozl.openzl.Zstd())
+
+
 def frames(data: np.ndarray) -> rumi.FrameTable:
     table = rumi.frames(
         data,
@@ -19,8 +24,7 @@ def frames(data: np.ndarray) -> rumi.FrameTable:
         tile_size=4,
     )
     for frame in table:
-        graph = geozl.graph(frame.data, "planar>zigzag>zstd")
-        frame.compressed = geozl.compress(frame.data, graph=graph)
+        frame.compressed = geozl.compress(frame.data, predicted())
     return table
 
 
@@ -67,8 +71,8 @@ def write(directory: Path, name: str, table: rumi.FrameTable,
     print(path)
 
 
-def geozl_cases() -> dict[str, tuple[np.ndarray, str, dict]]:
-    """Rasters the R and Julia tests rebuild by formula, and how to compress them."""
+def geozl_cases() -> dict[str, tuple[np.ndarray, geozl.Chain]]:
+    """Tiles the R and Julia tests rebuild by formula, and the chain of each."""
     b, y, x = np.indices((3, 48, 40))
     counts = (200 + b * 977 + y * 31 + x * 17
               + (x * 7919 + y * 104729 + b * 31) % 97).astype(np.uint16)
@@ -88,16 +92,18 @@ def geozl_cases() -> dict[str, tuple[np.ndarray, str, dict]]:
     radiance = (50 + 4000 * (x + y) / 254
                 + (x * 7919 + y * 104729) % 61).astype(np.float32)
     return {
-        "lossless": (counts, "planar>zigzag>zstd", {}),
-        "linear": (counts, "planar>zigzag>pfor", {"error": 3}),
-        "linear-float": (reflectance, "planar>zigzag>zstd", {"error": 0.01}),
-        "log": (reflectance, "planar>zigzag>zstd", {"error": "1%"}),
-        "sqrt": (radiance, "planar>zigzag>zstd",
-                 {"error": "SQRT:MAX_ERROR=0.5N,A=25,B=2"}),
-        "sentinel": (counts, "planar>zigzag>zstd", {"nodata": 200}),
-        "nan": (holes, "planar>zigzag>zstd", {}),
-        "half": (half, "planar>zigzag>zstd", {}),
-        "int64": (wide, "planar>zigzag>zstd", {"nodata": -2**63}),
+        "lossless": (counts, predicted()),
+        "bands": (counts, geozl.chain(
+            geozl.Delta(axis=0), geozl.Med(), geozl.openzl.Zigzag(),
+            geozl.openzl.TransposeSplit(), geozl.openzl.Entropy())),
+        "linear": (counts, predicted(geozl.QuantLinear(3), last=geozl.Pfor())),
+        "linear-float": (reflectance, predicted(geozl.QuantLinear(0.01))),
+        "log": (reflectance, predicted(geozl.QuantLog("1%"))),
+        "sqrt": (radiance, predicted(geozl.QuantSqrt(0.5, a=25, b=2))),
+        "sentinel": (counts, predicted(geozl.Nodata(200))),
+        "nan": (holes, predicted(geozl.Nodata())),
+        "half": (half, predicted(geozl.Nodata())),
+        "int64": (wide, predicted(geozl.Nodata(-2**63))),
     }
 
 
@@ -111,8 +117,8 @@ def main() -> None:
     integer = frames(data)
     floating = frames(data.astype(np.float64) / 10)
 
-    expected = {name: geozl.compress(raster, graph=geozl.graph(raster, method, **options))
-                for name, (raster, method, options) in geozl_cases().items()}
+    expected = {name: geozl.compress(tile, chain)
+                for name, (tile, chain) in geozl_cases().items()}
 
     for directory in args.directory:
         directory.mkdir(parents=True, exist_ok=True)
