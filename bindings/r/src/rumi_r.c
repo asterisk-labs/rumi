@@ -719,6 +719,9 @@ SEXP rumi_r_frames(SEXP x, SEXP pattern_s, SEXP tile_s, SEXP dtype_s) {
 
   // R dims are int, so every one-based position fits an R integer.
   const uint8_t *src = elements(x);
+  // Without its class a bit64 integer64 is a double of other values.
+  int wide = Rf_inherits(x, "integer64");
+  SEXP wide_class = PROTECT(Rf_mkString("integer64"));
   SEXP frames = PROTECT(Rf_allocVector(VECSXP, (R_xlen_t)count));
   SEXP rows = PROTECT(Rf_allocVector(INTSXP, (R_xlen_t)count));
   SEXP cols = PROTECT(Rf_allocVector(INTSXP, (R_xlen_t)count));
@@ -780,6 +783,8 @@ SEXP rumi_r_frames(SEXP x, SEXP pattern_s, SEXP tile_s, SEXP dtype_s) {
     Rf_setAttrib(frame, R_DimSymbol, frame_dims);
     // rumi_geozl_compress() reads it, so a frame compresses as the type it is written as.
     Rf_setAttrib(frame, Rf_install("rumi_dtype"), dtype_s);
+    if (wide)
+      Rf_setAttrib(frame, R_ClassSymbol, wide_class);
     SET_VECTOR_ELT(frames, (R_xlen_t)k, frame);
     UNPROTECT(2);
   }
@@ -804,7 +809,7 @@ SEXP rumi_r_frames(SEXP x, SEXP pattern_s, SEXP tile_s, SEXP dtype_s) {
   SET_VECTOR_ELT(out, 12, band_at);
   SET_VECTOR_ELT(out, 13, time_at);
   names(out, out_names, 14);
-  UNPROTECT(6);
+  UNPROTECT(7);
   return out;
 }
 

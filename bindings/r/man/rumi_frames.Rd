@@ -15,8 +15,8 @@ rumi_frames(x, pattern, tile_size = 512L, dtype = NULL)
 
 \item{dtype}{The sample type the payloads are compressed as, such as
 \code{"uint16"}. Defaults to \code{"int32"} for integer arrays, \code{"float64"} for
-double, \code{"uint8"} for raw, \code{"bool"} for logical and \code{"complex128"} for
-complex.}
+double, \code{"int64"} for bit64 \code{integer64}, \code{"uint8"} for raw, \code{"bool"} for
+logical and \code{"complex128"} for complex.}
 }
 \value{
 A \code{rumi_frames} list with \code{data}, one array per frame in file

@@ -239,7 +239,8 @@ rumi_read_many <- function(sources, headers, windows = NULL, time = NULL,
 
 .dtype <- function(value, x) {
   if (is.null(value))
-    return(switch(typeof(x), integer = "int32", double = "float64",
+    return(switch(typeof(x), integer = "int32",
+                  double = if (inherits(x, "integer64")) "int64" else "float64",
                   raw = "uint8", logical = "bool", complex = "complex128",
                   stop("`x` must be a raw, logical, integer, double or complex array",
                        call. = FALSE)))
@@ -278,8 +279,8 @@ rumi_read_many <- function(sources, headers, windows = NULL, time = NULL,
 #' @param tile_size Height and width of a square tile, from 1 to 65535.
 #' @param dtype The sample type the payloads are compressed as, such as
 #'   `"uint16"`. Defaults to `"int32"` for integer arrays, `"float64"` for
-#'   double, `"uint8"` for raw, `"bool"` for logical and `"complex128"` for
-#'   complex.
+#'   double, `"int64"` for bit64 `integer64`, `"uint8"` for raw, `"bool"` for
+#'   logical and `"complex128"` for complex.
 #' @return A `rumi_frames` list with `data`, one array per frame in file
 #'   order, `compressed`, a list of `NULL` to fill, and the layout of the file.
 #'   `tiles_across` and `tiles_down` give the grid. `row`, `col`, `band` and
