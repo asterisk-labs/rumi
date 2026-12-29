@@ -4,14 +4,49 @@ Notable user-visible changes are recorded here.
 
 ## [Unreleased]
 
+### Breaking
+
+- Chains of codecs replace the text recipes and the graphs of GeoZL. With
+  `from rumi import geozl`,
+  `geozl.chain(geozl.Planar(), geozl.openzl.Zigzag(), geozl.Pfor())` lists the codecs in
+  order and `geozl.compress(tile, chain)` runs them. A chain does not depend on a tile, so
+  one serves every frame of a file, clipped ones too, and threads can share it.
+  `graph` and its objects are gone in Python, R and Julia, with `width`, `planes`,
+  `error` and `nodata`. The format of a Rumi file does not change.
+  [From recipes to chains](https://github.com/asterisk-labs/geozl/blob/main/docs/compatibility.md#from-recipes-to-chains)
+  gives the chain of each recipe.
+- In C, `rumi_geozl_compress` takes the chain as an array of `rumi_geozl_codec` and the
+  shape of the tile. `rumi_geozl_graph_open`, `rumi_geozl_graph_error` and
+  `rumi_geozl_graph_close` are gone.
+
 ### Security
 
 - Malformed or conflicting `Content-Range` headers are refused before any byte is stored.
 
+### Added
+
+- Python, R and Julia have every codec of GeoZL and, under `openzl`, those of OpenZL, with
+  the names and the arguments of the GeoZL packages.
+- `Wavelet` compresses all the bands of a satellite image in one frame, within the root mean
+  square error that you give. `EcL1C`, `EcL2A`, `EcLandsatL1` and `EcLandsatL2` give its
+  groups of bands for Sentinel-2 and for Landsat 8 and 9. CUDA and Metal decode its `uint16`
+  frames.
+- In C, `rumi_geozl_chain_check` checks a chain without a tile and `rumi_geozl_product`
+  gives the groups of a satellite product.
+
 ### Changed
 
-- Rumi now builds with Karu 0.7.0.
+- Rumi now builds with GeoZL 0.40.0 and Karu 0.7.0.
+- Files compressed with `planar>zigzag>...` or `med>zigzag>...` still read, but GeoZL 1.0
+  will not read most of those frames. See [COMPATIBILITY.md](COMPATIBILITY.md).
 - Some AWS and Azure credentials are now chosen in a different order, as listed in the Karu changelog.
+
+### Fixed
+
+- R `rumi_frames` cuts a bit64 `integer64` array into `int64` frames. It used to store
+  other values without an error.
+- A lossy graph of `rumi.geozl` built from a frame without NaN lost the NaN of the other
+  frames. A quantizer now keeps the NaN of every frame.
 
 ## [0.37.0] - 2026-12-21
 

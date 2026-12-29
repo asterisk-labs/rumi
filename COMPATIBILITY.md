@@ -34,12 +34,13 @@ contain a breaking change, and the changelog calls it out.
 
 ## GeoZL and OpenZL
 
-The `extern/geozl` submodule is pinned to GeoZL 0.38.0. GeoZL carries the
-OpenZL `v0.3.0` release.
+The `extern/geozl` submodule is pinned to GeoZL 0.40.0. GeoZL carries OpenZL
+at `dev` commit `b7f498b`, which is newer than the `v0.3.0` release and writes
+the same frame format.
 
 GeoZL is linked into `librumi`, and Python, R and Julia compress with it, so
 none of them depends on a GeoZL package. The JavaScript reader uses
-`@asterisk-labs/geozl` 0.38.0.
+`@asterisk-labs/geozl` 0.40.0.
 
 Rumi's tests write frames with the GeoZL Python binding built from the
 submodule, so they always match the C core Rumi vendors. The R and Julia
@@ -49,3 +50,9 @@ what the pinned GeoZL writes, not that an older GeoZL's frames still decode.
 Before 1.0 a GeoZL release may change the bytes it writes and keep reading
 earlier frames, or change a codec layout and refuse frames written before it.
 Only the second needs a rewrite, and the changelog then names the files.
+
+GeoZL 0.16 through 0.38 wrote the recipes `planar>zigzag>...` and
+`med>zigzag>...`, apart from `planar>zigzag>pfor` and `planar>zigzag>lanes`,
+with two codecs that GeoZL has retired. Rumi reads those frames as before and
+gives no warning. GeoZL 1.0 will not read them, so the files that hold them have
+to be written again before Rumi moves to it.
