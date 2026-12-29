@@ -442,7 +442,7 @@ code, pre { font-family: var(--mono); font-variant-ligatures: none; }
 .wr-tabs button { padding: 4px 0; border: 0; border-bottom: 2px solid transparent; background: none; color: var(--dim); font: 500 12px var(--mono); cursor: pointer; }
 .wr-tabs button[aria-selected="true"] { border-color: var(--ink); color: var(--ink); }
 .wr-main { display: grid; grid-template-columns: 1fr 300px; gap: 24px; align-items: center; }
-.wr-code { margin: 0; height: 236px; padding: 14px 18px; background: var(--wash); color: #9aa0a8; font: 12.5px/1.6 var(--mono); white-space: pre; overflow: hidden; }
+.wr-code { margin: 0; height: 268px; padding: 14px 18px; background: var(--wash); color: #9aa0a8; font: 12.5px/1.6 var(--mono); white-space: pre; overflow: hidden; }
 .wr-code .tok-fn, .wr-code .tok-str, .wr-code .tok-kw, .wr-code .tok-num { color: inherit; }
 .wr-hot { color: var(--ink); }
 .wr-hot .tok-fn { color: #0a5fb4; }
@@ -464,8 +464,8 @@ code, pre { font-family: var(--mono); font-variant-ligatures: none; }
 .wr-slab .wr-top { left: 0; top: calc(-1 * var(--d)); width: calc(var(--fw) + var(--d)); height: var(--d); background: var(--lid); clip-path: polygon(0 100%, var(--d) 0, 100% 0, var(--fw) 100%); }
 .wr-slab .wr-side { left: var(--fw); top: calc(-1 * var(--d)); width: var(--d); height: calc(var(--fh) + var(--d)); background: var(--flank); clip-path: polygon(0 var(--d), 100% 0, 100% var(--fh), 0 100%); }
 .wr-stage[data-step="2"] .wr-slab { --edge: #8a8f98; }
-.wr-slab[data-recipe="med"] { --face: #ece9fd; --lid: #d9d3fb; --flank: #c4bbf7; }
-.wr-slab[data-recipe="pfor"] { --face: #ffeae1; --lid: #ffd8c6; --flank: #fcc4aa; }
+.wr-slab[data-chain="small"] { --face: #ece9fd; --lid: #d9d3fb; --flank: #c4bbf7; }
+.wr-slab[data-chain="fast"] { --face: #ffeae1; --lid: #ffd8c6; --flank: #fcc4aa; }
 /* In the file the slabs lie flat, side by side, with an edge only where a frame starts. */
 .wr-stage[data-step="5"] .wr-slab .wr-front { box-shadow: inset 0 1.5px 0 #25231f, inset 0 -1.5px 0 #25231f; }
 .wr-stage[data-step="5"] .wr-slab.is-start .wr-front { box-shadow: inset 0 1.5px 0 #25231f, inset 0 -1.5px 0 #25231f, inset 1.5px 0 0 #25231f; }

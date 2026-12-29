@@ -84,6 +84,7 @@
 import rasterio
 import rumi
 from rasterio.windows import Window
+from rumi import geozl
 
 scene = (
     "https://sentinel-cogs.s3.us-west-2.amazonaws.com/sentinel-s2-l2a-cogs/"
@@ -106,11 +107,12 @@ frames = rumi.frames(
     tile_size=256,
 )
 
+chains = [
+    geozl.chain(geozl.Planar(), geozl.openzl.Zigzag(), geozl.Pfor()),
+    geozl.chain(geozl.Planar(), geozl.openzl.Zigzag(), geozl.Lanes()),
+]
 for frame in frames:
-    payloads = [
-        rumi.geozl.compress(frame.data, rumi.geozl.graph(frame.data, recipe))
-        for recipe in ("planar&gt;zigzag&gt;pfor", "planar&gt;zigzag&gt;lanes")
-    ]
+    payloads = [geozl.compress(frame.data, chain) for chain in chains]
     frame.compressed = min(payloads, key=len)
 
 header = rumi.write(
@@ -141,10 +143,13 @@ image &lt;- aperm(as.array(window), c(2, 1, 3))
 frames &lt;- rumi_frames(image, "b (row h) (col w) -&gt; row col b (h w)",
                       tile_size = 256, dtype = "uint16")
 
+chains &lt;- list(
+  rumi_geozl_chain(Planar(), openzl$Zigzag(), Pfor()),
+  rumi_geozl_chain(Planar(), openzl$Zigzag(), Lanes())
+)
 for (i in seq_along(frames$data)) {
   tile &lt;- frames$data[[i]]
-  payloads &lt;- lapply(c("planar&gt;zigzag&gt;pfor", "planar&gt;zigzag&gt;lanes"), function(recipe)
-    rumi_geozl_compress(tile, rumi_geozl_graph(tile, recipe, dtype = "uint16")))
+  payloads &lt;- lapply(chains, function(chain) rumi_geozl_compress(tile, chain))
   frames$compressed[[i]] &lt;- payloads[[which.min(lengths(payloads))]]
 }
 
@@ -160,6 +165,7 @@ header &lt;- rumi_write(
 writeBin(header, "annecy.header")</code></pre>
 <pre data-lang="Julia"><code class="language-julia">using ArchGDAL, Rumi
 using Rumi: GeoZL
+using Rumi.GeoZL: Lanes, Pfor, Planar, OpenZL
 
 scene = "/vsicurl/https://sentinel-cogs.s3.us-west-2.amazonaws.com/sentinel-s2-l2a-cogs/" *
         "31/T/GL/2025/8/S2A_31TGL_20250808_0_L2A/"
@@ -181,9 +187,12 @@ end
 
 frames = Rumi.frames(image, "b (row h) (col w) -&gt; row col b (h w)"; tile_size = 256)
 
+chains = [
+    GeoZL.chain(Planar(), OpenZL.Zigzag(), Pfor()),
+    GeoZL.chain(Planar(), OpenZL.Zigzag(), Lanes()),
+]
 for (i, tile) in enumerate(frames.data)
-    payloads = [GeoZL.compress(tile, GeoZL.graph(tile, recipe))
-                for recipe in ("planar&gt;zigzag&gt;pfor", "planar&gt;zigzag&gt;lanes")]
+    payloads = [GeoZL.compress(tile, chain) for chain in chains]
     frames.compressed[i] = argmin(length, payloads)
 end
 
@@ -198,7 +207,7 @@ header = Rumi.write(
 
 write("annecy.header", header)</code></pre>
 </div>
-      <p>The three versions take the same steps. <a href="api-python.html#frames"><code>rumi.frames</code></a> cuts the image into frames of one band and one tile of 256 pixels, as <code>rumi_frames</code> and <code>Rumi.frames</code> do in R and Julia. <a href="https://asterisk.coop/geozl/" rel="noopener noreferrer">GeoZL</a> compresses each frame with two recipes that decode on the GPU, and the smaller result is kept. <a href="api-python.html#write"><code>rumi.write</code></a> writes the file and returns its header, and the last lines save the header as <code>annecy.header</code>.</p>
+      <p>The three versions take the same steps. <a href="api-python.html#frames"><code>rumi.frames</code></a> cuts the image into frames of one band and one tile of 256 pixels, as <code>rumi_frames</code> and <code>Rumi.frames</code> do in R and Julia. <a href="https://asterisk.coop/geozl/" rel="noopener noreferrer">GeoZL</a> compresses each frame with two chains of codecs that a GPU can decode, and the smaller result is kept. <a href="api-python.html#write"><code>rumi.write</code></a> writes the file and returns the external header, which the last lines save as <code>annecy.header</code>.</p>
       <p>R and Julia hold the image as <code>(x, y, band)</code>, the reverse of Python's <code>(band, y, x)</code>, and the same pattern cuts the same frames from it. All three write the same file. <code>annecy.rumi</code> is 7,274,593 bytes and its header is 232 bytes.</p>
       <p>Reading it back needs the file and its header. <a href="api-python.html#read"><code>rumi.read</code></a>, <a href="api-r.html#rumi_read"><code>rumi_read</code></a> and <a href="api-julia.html#read"><code>Rumi.read</code></a> each return one tile of 256 pixels in all four bands.</p>
 <div class="code-tabs">
@@ -241,7 +250,7 @@ size(chip)                                   # (256, 256, 4)</code></pre>
         <img src="img/rumi-data-model.svg" alt="The Rumi data model. A tile is one band at one grid position, a cell is every sample at that position, an Image is one rumi file at one time step and a Cube is a temporal one. Collections of images or cubes need not share a grid." loading="lazy">
         <figcaption>A frame holds a tile, one band at one grid position, or a whole cell.</figcaption>
       </figure>
-      <p>Every frame is a complete OpenZL frame that carries its own codec graph. A land tile and an ocean tile in the same file can use different GeoZL recipes, and a reader needs nothing else to decode either one.</p>
+      <p>Every frame is a complete OpenZL frame that says which codecs made it. A land tile and an ocean tile in the same file can use different GeoZL chains, and a reader needs nothing else to decode either one.</p>
 
       <h3 id="frame-unit">The frame unit</h3>
       <p>The file does not keep the pattern as text. It keeps one number, the <b>frame unit</b>, in the IFD and in the external header.</p>
@@ -288,7 +297,7 @@ size(chip)                                   # (256, 256, 4)</code></pre>
         <tr><th>file header</th><td>16 bytes. The magic <code>RUMI</code>, the format version and the offset of the IFD, which is always 16.</td></tr>
         <tr><th>IFD</th><td>276 bytes. A table of exactly 13 tags, each in a 20 byte entry laid out like BigTIFF.</td></tr>
         <tr><th>IFD values</th><td>The tag values too long to fit in their entry. That is the offset and size of every frame and the 160 bytes of georeferencing.</td></tr>
-        <tr><th>frames</th><td>One after another, in frame index order. Each one is a complete OpenZL frame with its own GeoZL graph.</td></tr>
+        <tr><th>frames</th><td>One after another, in frame index order. Each one is a complete OpenZL frame with its own chain of codecs.</td></tr>
         <tr><th>trailer</th><td>After the last frame. The magic <code>TAIL</code> and its version, one text per band and the time of every step.</td></tr>
       </table>
       </noscript>

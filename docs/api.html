@@ -83,13 +83,14 @@
 <div class="code-tabs">
 <pre data-lang="Python"><code class="language-python">import numpy as np
 import rumi
+from rumi import geozl
 
 image = np.random.default_rng(0).integers(0, 4096, (4, 1024, 1024), dtype=np.uint16)
 
 frames = rumi.frames(image, "b (row h) (col w) -&gt; row col (b h w)", tile_size=512)
+chain = geozl.chain(geozl.Planar(), geozl.openzl.Zigzag(), geozl.Lanes())
 for frame in frames:
-    graph = rumi.geozl.graph(frame.data, "planar&gt;zigzag&gt;lanes")
-    frame.compressed = rumi.geozl.compress(frame.data, graph)
+    frame.compressed = geozl.compress(frame.data, chain)
 
 header = rumi.write("scene.rumi", frames, bands=["B2", "B3", "B4", "B8"],
                      time=["2024-08-25"])
@@ -100,31 +101,30 @@ image &lt;- array(sample(0:4095, 1024 * 1024 * 4, replace = TRUE), c(1024, 1024,
 
 frames &lt;- rumi_frames(image, "b (row h) (col w) -&gt; row col (b h w)", tile_size = 512,
                       dtype = "uint16")
-for (i in seq_along(frames$data)) {
-  graph &lt;- rumi_geozl_graph(frames$data[[i]], "planar&gt;zigzag&gt;lanes", dtype = "uint16")
-  frames$compressed[[i]] &lt;- rumi_geozl_compress(frames$data[[i]], graph)
-}
+chain &lt;- rumi_geozl_chain(Planar(), openzl$Zigzag(), Lanes())
+frames$compressed &lt;- lapply(frames$data, rumi_geozl_compress, chain)
 
 header &lt;- rumi_write("scene.rumi", frames, bands = c("B2", "B3", "B4", "B8"),
                      time = "2024-08-25")
 chip &lt;- rumi_read("scene.rumi", header, bands = c(3, 4), window = c(1, 1, 256, 256))</code></pre>
 <pre data-lang="Julia"><code class="language-julia">using Random, Rumi
 using Rumi: GeoZL
+using Rumi.GeoZL: Lanes, Planar, OpenZL
 
 image = rand(Xoshiro(0), UInt16(0):UInt16(4095), 1024, 1024, 4)
 
 frames = Rumi.frames(image, "b (row h) (col w) -&gt; row col (b h w)"; tile_size = 512)
+chain = GeoZL.chain(Planar(), OpenZL.Zigzag(), Lanes())
 for (i, tile) in enumerate(frames.data)
-    graph = GeoZL.graph(tile, "planar&gt;zigzag&gt;lanes")
-    frames.compressed[i] = GeoZL.compress(tile, graph)
+    frames.compressed[i] = GeoZL.compress(tile, chain)
 end
 
 header = Rumi.write("scene.rumi", frames; bands = ["B2", "B3", "B4", "B8"],
                     time = ["2024-08-25"])
 chip = Rumi.read("scene.rumi", header; bands = [3, 4], window = (1, 1, 256, 256))</code></pre>
 </div>
-      <p><code>frames</code> cuts the image into tiles, the loop compresses each one with GeoZL, and <code>write</code> stores the payloads as they are. <code>write</code> also returns the <b>external header</b>, a few dozen bytes that a reader needs before it opens the file. Keep it beside the path, in a catalog or a dataset index.</p>
-      <p>The same read can land on a GPU. With <code>framework="torch"</code> and <code>device="cuda:0"</code>, or <code>device="mps"</code> on a Mac, GeoZL decodes the frames that end in PFOR or PivCo on the device and writes the samples straight into the tensor. Other frames decode on the CPU and are copied over.</p>
+      <p><code>frames</code> cuts the image into tiles, a GeoZL <a href="guide.html">chain of codecs</a> compresses each one, and <code>write</code> stores the payloads as they are. <code>write</code> also returns the <b>external header</b>, a few dozen bytes that a reader needs before it opens the file. Keep it beside the path, in a catalog or a dataset index.</p>
+      <p>The same read can land on a GPU. With <code>framework="torch"</code> and <code>device="cuda:0"</code>, or <code>device="mps"</code> on a Mac, GeoZL decodes on the device the frames of a chain like this one, and writes the samples straight into the tensor. Other frames decode on the CPU and are copied over.</p>
 
       <h2 class="part" id="languages">Languages</h2>
       <table class="spec">

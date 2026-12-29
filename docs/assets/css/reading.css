@@ -855,7 +855,7 @@ pre code {
   padding-left: 16px;
 }
 
-/* A results table: the recipe column takes the room, the numbers stay narrow */
+/* A results table: the chain column takes the room, the numbers stay narrow */
 .spec.results td:first-child { width: 62%; }
 .spec.results td:not(:first-child) { white-space: nowrap; }
 

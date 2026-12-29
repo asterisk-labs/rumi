@@ -349,7 +349,7 @@
       <h1><span class="title-mark">On the CPU</span>, frames decode in RAM</h1>
       <div class="fig path-fig">
         <pre class="code"><code>rumi.<span class="tok-fn">read</span>(path, header, framework=<span class="tok-str">"torch"</span>)</code></pre>
-        <svg viewBox="0 0 864 254" role="img" aria-label="Rumi plans the read from the external header alone. Karu fetches the 4 byte ranges, 206 kB, in one batch on its I/O threads. Each Rumi worker decodes a frame with OpenZL and the GeoZL codecs, following the graph stored in the frame. Rumi places the 524 kB of crops in one buffer, and PyTorch takes it through DLPack without a copy." data-path="[[215,51,0],[290,51,-1],[290,109,-1],[365,109,1],[440,109,-1],[440,167,-1],[515,167,2],[590,167,-1],[590,51,-1],[665,51,3],[727,51,-1],[727,225,-1],[790,225,4]]">
+        <svg viewBox="0 0 864 254" role="img" aria-label="Rumi plans the read from the external header alone. Karu fetches the 4 byte ranges, 206 kB, in one batch on its I/O threads. Each Rumi worker decodes a frame with the codecs of OpenZL and GeoZL that the frame names. Rumi places the 524 kB of crops in one buffer, and PyTorch takes it through DLPack without a copy." data-path="[[215,51,0],[290,51,-1],[290,109,-1],[365,109,1],[440,109,-1],[440,167,-1],[515,167,2],[590,167,-1],[590,51,-1],[665,51,3],[727,51,-1],[727,225,-1],[790,225,4]]">
           <rect class="pt-band" x="150" y="0" width="714" height="254"/>
           <text class="pt-region" x="856" y="14">HOST</text>
           <line class="pt-lane-rule" x1="0" y1="80" x2="864" y2="80"/>
@@ -365,7 +365,7 @@
           <text class="pt-size" data-after="2" x="596" y="142" text-anchor="start">524 kB</text>
           <g class="pt-station" data-lane="0"><circle class="pt-stop" cx="215" cy="51" r="6"/><text class="pt-title" x="215" y="39">plan the read</text><text class="pt-detail" x="215" y="72">external header only</text></g>
           <g class="pt-station" data-lane="1"><circle class="pt-stop" cx="365" cy="109" r="6"/><text class="pt-title" x="365" y="97">fetch 4 ranges</text><text class="pt-detail" x="365" y="130">one batch, I/O threads</text></g>
-          <g class="pt-station" data-lane="2" data-grow data-hold="900"><circle class="pt-stop" cx="515" cy="167" r="6"/><text class="pt-title" x="515" y="155">decode each frame</text><text class="pt-detail" x="515" y="188">by the graph in the frame</text></g>
+          <g class="pt-station" data-lane="2" data-grow data-hold="900"><circle class="pt-stop" cx="515" cy="167" r="6"/><text class="pt-title" x="515" y="155">decode each frame</text><text class="pt-detail" x="515" y="188">with the codecs it names</text></g>
           <g class="pt-station" data-lane="0"><circle class="pt-stop" cx="665" cy="51" r="6"/><text class="pt-title" x="665" y="39">place the crops</text><text class="pt-detail" x="665" y="72">into one buffer</text></g>
           <g class="pt-station" data-lane="3"><circle class="pt-stop" cx="790" cy="225" r="6"/><text class="pt-title" x="790" y="213">torch.Tensor</text><text class="pt-detail" x="790" y="246">DLPack, no copy</text></g>
           <g class="pt-packet"><circle class="pt-glow" r="9"/><circle class="pt-dot" r="4.5"/></g>
@@ -941,7 +941,7 @@ chip = Rumi.<span class="tok-fn">read</span>(<span class="tok-str">"scene.rumi"<
     // 3D slab, and the same twelve slabs carry every step. Only their place, size, depth
     // and colour change, so each step eases into the next and back. Stacked tight they
     // read as one block, apart as frames by tile, joined per tile as frames by cell,
-    // coloured by recipe, and flattened into the file. The arrows step through the slide
+    // coloured by chain, and flattened into the file. The arrows step through the slide
     // before they move on (app.js), the tabs jump to a step, and it starts at step 1.
     (function () {
       var slide = document.querySelector('.slide[aria-label="Writing a Rumi file"]');
@@ -960,19 +960,21 @@ chip = Rumi.<span class="tok-fn">read</span>(<span class="tok-str">"scene.rumi"<
       var CUT = function (pattern) {
         return 'frames = rumi.' + fn('frames') + '(image, ' + str('"b (row h) (col w) -&gt; <span class="wr-pat">' + pattern + '</span>"') + ',\n                     tile_size=' + num('256') + ')';
       };
-      var LOOP = kw('for') + ' frame ' + kw('in') + ' frames:\n' +
-        '    recipe = ' + str('"med&gt;zigzag&gt;entropy"') + ' ' + kw('if') + ' frame.row == ' + num('0') + ' \\\n' +
-        '        ' + kw('else') + ' ' + str('"planar&gt;zigzag&gt;pfor"') + '\n' +
-        '    graph = rumi.geozl.' + fn('graph') + '(frame.data, recipe)\n' +
-        '    frame.compressed = rumi.geozl.' + fn('compress') + '(frame.data, graph)';
-      var LOOP_SHORT = kw('for') + ' frame ' + kw('in') + ' frames:\n    ...  ' + com('# compressed as above, each with its recipe');
+      var LOOP = 'small = geozl.' + fn('chain') + '(geozl.' + fn('Med') + '(), geozl.openzl.' + fn('Zigzag') + '(),\n' +
+        '                    geozl.openzl.' + fn('Entropy') + '())\n' +
+        'fast = geozl.' + fn('chain') + '(geozl.' + fn('Planar') + '(), geozl.openzl.' + fn('Zigzag') + '(),\n' +
+        '                   geozl.' + fn('Pfor') + '())\n' +
+        kw('for') + ' frame ' + kw('in') + ' frames:\n' +
+        '    chain = small ' + kw('if') + ' frame.row == ' + num('0') + ' ' + kw('else') + ' fast\n' +
+        '    frame.compressed = geozl.' + fn('compress') + '(frame.data, chain)';
+      var LOOP_SHORT = kw('for') + ' frame ' + kw('in') + ' frames:\n    ...  ' + com('# compressed as above, each with its chain');
       var WRITE = 'header = rumi.' + fn('write') + '(' + str('"scene.rumi"') + ', frames,\n                    bands=bands, time=[' + str('"2026-01-01"') + '])';
       var hot = function (t) { return '<span class="wr-hot">' + t + '</span>'; };
       var STEPS = [
         { code: [hot(DATA)], label: 'one block of data', note: 'Start from the data, here one <span class="title-mark">RGB image</span>.' },
         { code: [DATA, hot(CUT('row col b (h w)'))], label: '12 frames, one band of one tile each', note: 'Rumi cuts it into frames. <span class="title-mark">By tile</span>, every band of every tile is a frame of its own.' },
         { code: [DATA, hot(CUT('row col (b h w)'))], label: '4 frames, the bands of one tile joined', note: 'Or <span class="title-mark">by cell</span>, the bands of each tile join along the band axis into one frame. Same data, different frames.' },
-        { code: [DATA, CUT('row col (b h w)'), hot(LOOP)], label: 'each frame with its own recipe', note: 'The loop is yours. Every frame can take <span class="title-mark">its own recipe</span>, by band, place, date or anything else.' },
+        { code: [DATA, CUT('row col (b h w)'), hot(LOOP)], label: 'each frame with its own chain', note: 'The loop is yours. Every frame can take <span class="title-mark">its own chain</span> of codecs, by band, place, date or anything else.' },
         { code: [DATA, CUT('row col (b h w)'), LOOP_SHORT, hot(WRITE)], label: 'scene.rumi, and its external header beside it', note: 'rumi.write stores each payload <span class="title-mark">as it is</span> and returns the external header that locates every frame.' }
       ];
       var slabs = [];
@@ -1023,7 +1025,7 @@ chip = Rumi.<span class="tok-fn">read</span>(<span class="tok-str">"scene.rumi"<
           st.setProperty('--fw', r[2] + 'px');
           st.setProperty('--fh', r[3] + 'px');
           st.setProperty('--d', r[4] + 'px');
-          p.el.dataset.recipe = step >= 4 ? (p.ty === 0 ? 'med' : 'pfor') : '';
+          p.el.dataset.chain = step >= 4 ? (p.ty === 0 ? 'small' : 'fast') : '';
           p.el.classList.toggle('is-start', p.b === 0);
           p.el.classList.toggle('is-end', p.t === TILES - 1 && p.b === BANDS - 1);
         });

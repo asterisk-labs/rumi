@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="760" height="340" viewBox="0 0 760 340" role="img" aria-labelledby="cpu-gpu-title cpu-gpu-desc">
 <title id="cpu-gpu-title">The CPU path and the GPU path</title>
-<desc id="cpu-gpu-desc">Both paths use the same plan. On the CPU, Rumi workers decode each frame with OpenZL and GeoZL into an output buffer in host memory. On a GPU, the compressed bytes are staged in host memory in groups of at most 256 MiB, and GeoZL routes each frame. Frames whose recipe ends in PFOR or PivCo lanes expand on the GPU. Any other frame decodes on the CPU and is copied up. Every crop lands in an output tensor in GPU memory.</desc>
+<desc id="cpu-gpu-desc">Both paths use the same plan. On the CPU, Rumi workers decode each frame with OpenZL and GeoZL into an output buffer in host memory. On a GPU, the compressed bytes are staged in host memory in groups of at most 256 MiB, and GeoZL routes each frame. Frames whose chain ends in Pfor, Lanes or Wavelet expand on the GPU. Any other frame decodes on the CPU and is copied up. Every crop lands in an output tensor in GPU memory.</desc>
 <style>
 svg{font-family:Arial,Helvetica,sans-serif}
 .figure-stage{fill:#6249d8;font-size:9px;font-weight:800;letter-spacing:1px;text-anchor:middle}
@@ -39,7 +39,7 @@ svg{font-family:Arial,Helvetica,sans-serif}
 <text class="sub" x="200" y="231">GeoZL codecs registered</text>
 
 <rect class="box" x="420" y="178" width="150" height="64"/>
-<text class="label" x="495" y="202">PFOR or PivCo</text>
+<text class="label" x="495" y="202">Pfor, Lanes, Wavelet</text>
 <text class="sub" x="495" y="218">expands on the GPU</text>
 <text class="sub" x="495" y="231">and writes in place</text>
 
