@@ -53,20 +53,19 @@
       <h1>Rumi on a GPU</h1>
       <ul class="facts"><li>Python · GPU</li><li><a href="https://colab.research.google.com/github/asterisk-labs/rumi/blob/main/examples/rumi-gpu.ipynb" rel="noopener noreferrer">Open in Colab</a></li><li><a href="https://github.com/asterisk-labs/rumi/blob/main/examples/rumi-gpu.ipynb" rel="noopener noreferrer">Notebook on GitHub</a></li></ul>
 <p>This notebook writes a small Rumi image, reads a window directly into a CUDA tensor, and checks the result against the CPU reader. Select a GPU runtime before running it.</p>
-<div class="nb-cell"><pre><code class="language-python">%pip install -q -U geozl rumi-eo</code></pre></div>
+<div class="nb-cell"><pre><code class="language-python">%pip install -q -U rumi-eo</code></pre></div>
 <div class="nb-cell"><pre><code class="language-python">from pathlib import Path
 
-import geozl
 import numpy as np
 import rumi
 import torch
+from rumi import geozl
 
 assert torch.cuda.is_available(), "Select a GPU runtime in Colab"
 print("Rumi", rumi.__version__)
-print("GeoZL", geozl.__version__)
 print("GPU", torch.cuda.get_device_name(0))</code></pre></div>
 <h2 class="part">Write a small image</h2>
-<p>The <code>lanes</code> recipe below is supported by the CUDA decoder.</p>
+<p>The GPU can decode the frames of the chain below, which ends in <code>Lanes()</code>.</p>
 <div class="nb-cell"><pre><code class="language-python">rng = np.random.default_rng(42)
 data = rng.integers(0, 10_000, (4, 512, 512), dtype=np.uint16)
 
@@ -75,11 +74,9 @@ frames = rumi.frames(
     "b (row h) (col w) -&gt; row col (b h w)",
     tile_size=128,
 )
+chain = geozl.chain(geozl.Planar(), geozl.openzl.Zigzag(), geozl.Lanes())
 for frame in frames:
-    graph = geozl.graph(
-        frame.data, "planar&gt;zigzag&gt;lanes"
-    )
-    frame.compressed = geozl.compress(frame.data, graph=graph)
+    frame.compressed = geozl.compress(frame.data, chain)
 
 path = Path("scene.rumi")
 header = rumi.write(

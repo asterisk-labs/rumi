@@ -55,7 +55,7 @@
 <p>Sentinel-2 ships its bands as JPEG2000. The files are small, but decoding them is slow and it all happens on the CPU. In training you pay that cost on every read of every epoch, while the GPU waits for data.</p>
 <p>Rumi stores the same pixels, also lossless, in small chunks that the GPU can decode by itself. The CPU only reads the file and sends the compressed bytes.</p>
 <p>This notebook reads one whole scene into a GPU tensor with a single CPU thread, from JPEG2000, GeoTIFF and Rumi, and compares the time and the file size. Select a GPU runtime before you start. JPEG2000 takes a few minutes to finish.</p>
-<div class="nb-cell nb-form"><details><summary><span>Install</span><span class="nb-show">code</span></summary><pre><code class="language-python">%pip install -q -U geozl rumi-eo rasterio</code></pre></details></div>
+<div class="nb-cell nb-form"><details><summary><span>Install</span><span class="nb-show">code</span></summary><pre><code class="language-python">%pip install -q -U rumi-eo rasterio</code></pre></details></div>
 <h2 class="part">The scene</h2>
 <p>Tile 32TPT over the Alps, 28 September 2023, with almost no clouds. We use the red, green and blue bands at 10 m, 10980x10980 pixels in <code>uint16</code>, about 723 MB uncompressed.</p>
 <div class="nb-cell"><pre><code class="language-python">import os
@@ -64,13 +64,13 @@ import urllib.request
 
 os.environ["GDAL_NUM_THREADS"] = os.environ["OPJ_NUM_THREADS"] = "1"
 
-import geozl
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 import rasterio
 import rumi
 import torch
+from rumi import geozl
 
 rumi.set_num_threads(1)
 
@@ -94,7 +94,7 @@ plt.axis("off");</code></pre></div>
 <h2 class="part">Write the files</h2>
 <p>The GeoTIFF is the usual choice for tiled rasters: 512x512 chunks per band, ZSTD and a horizontal predictor. It decodes on the CPU.</p>
 <p>Rumi also cuts each band into 512x512 chunks, and GeoZL compresses each chunk. We write the scene twice, with two codecs that decode on the GPU:</p>
-<ul><li><strong>PFOR</strong> packs the values into blocks of bits.</li><li><strong>PivCo</strong> adds entropy coding, so the file is smaller. Its recipe, <code>planar&gt;zigzag&gt;lanes</code>, codes each byte lane with PivCo.</li></ul>
+<ul><li><strong>PFOR</strong> packs the values into blocks of bits.</li><li><strong>PivCo</strong> adds entropy coding, so the file is smaller. Its codec, <code>Lanes()</code>, codes each byte lane with PivCo.</li></ul>
 <div class="nb-cell"><pre><code class="language-python">with rasterio.open(
     "rgb.tif", "w", driver="GTiff", height=rgb.shape[1], width=rgb.shape[2], count=3, dtype="uint16",
     crs=crs, transform=transform, tiled=True, blockxsize=512, blockysize=512, interleave="band",
@@ -103,13 +103,11 @@ plt.axis("off");</code></pre></div>
     dst.write(rgb)
 
 headers = {}
-for name, recipe in (("pfor", "planar&gt;zigzag&gt;pfor"), ("pivco", "planar&gt;zigzag&gt;lanes")):
+for name, last in (("pfor", geozl.Pfor()), ("pivco", geozl.Lanes())):
+    chain = geozl.chain(geozl.Planar(), geozl.openzl.Zigzag(), last)
     frames = rumi.frames(rgb, "b (row h) (col w) -&gt; row col b (h w)", tile_size=512)
-    graphs = {}
     for frame in frames:
-        if frame.shape not in graphs:
-            graphs[frame.shape] = geozl.graph(frame.data, recipe)
-        frame.compressed = geozl.compress(frame.data, graph=graphs[frame.shape])
+        frame.compressed = geozl.compress(frame.data, chain)
     headers[name] = rumi.write(f"{name}.rumi", frames, bands=names, time=["2023-09-28T10:27:44Z"], crs=crs, transform=transform)
 os.sync()</code></pre></div>
 <h2 class="part">Compare</h2>
