@@ -12,12 +12,18 @@ option(GEOZL_SANITIZE             "Build with ASan and UBSan, for tests and fuzz
 option(GEOZL_WERROR               "Turn geozl warnings into errors, for CI" OFF)
 option(GEOZL_BUILD_FUZZERS        "Build the libFuzzer harnesses, needs clang and FULL" OFF)
 option(GEOZL_BUILD_WASM           "Build the wasm64 JavaScript module" OFF)
-option(GEOZL_BUILD_GPU            "Build the internal Metal, CUDA or Vulkan runtime" OFF)
-# Vulkan is opt-in on macOS for MoltenVK.
-if(APPLE)
+option(GEOZL_BUILD_GPU            "Build the internal Metal, CUDA, HIP or Vulkan runtime" OFF)
+# Vulkan is opt-in on macOS for MoltenVK. Emscripten uses WebGPU.
+if(APPLE OR EMSCRIPTEN)
     option(GEOZL_GPU_VULKAN       "Add the Vulkan runtime to the GPU build" OFF)
 else()
     option(GEOZL_GPU_VULKAN       "Add the Vulkan runtime to the GPU build" ON)
+endif()
+# AMD ships ROCm for x86-64 Linux.
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64")
+    option(GEOZL_GPU_HIP          "Add the HIP runtime to the GPU build" ON)
+else()
+    option(GEOZL_GPU_HIP          "Add the HIP runtime to the GPU build" OFF)
 endif()
 set(GEOZL_OPENZL_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../extern/openzl"
     CACHE PATH "Path to the OpenZL submodule source")
@@ -27,6 +33,10 @@ if(GEOZL_BUILD_WASM AND NOT EMSCRIPTEN)
 endif()
 if(GEOZL_BUILD_WASM AND NOT GEOZL_BUILD_FULL)
     message(FATAL_ERROR "GEOZL_BUILD_WASM requires GEOZL_BUILD_FULL=ON")
+endif()
+# WebAssembly builds need the WebGPU backend.
+if(GEOZL_BUILD_WASM)
+    set(GEOZL_BUILD_GPU ON)
 endif()
 if(GEOZL_BUILD_GPU AND NOT GEOZL_BUILD_FULL)
     message(FATAL_ERROR "GEOZL_BUILD_GPU requires GEOZL_BUILD_FULL=ON")
@@ -136,40 +146,37 @@ if(CMAKE_C_COMPILER_FRONTEND_VARIANT STREQUAL "MSVC" AND CMAKE_C_COMPILER_ID STR
     endif()
 endif()
 
-# Discover encoder and decoder sides independently.
-file(GLOB GEOZL_ENCODER_BINDINGS CONFIGURE_DEPENDS
-    ${CMAKE_CURRENT_SOURCE_DIR}/src/*/encode_*_binding.c)
-foreach(binding IN LISTS GEOZL_ENCODER_BINDINGS)
-    get_filename_component(dir ${binding} DIRECTORY)
-    get_filename_component(name ${dir} NAME)
-    list(APPEND GEOZL_BINDINGS src/${name}/encode_${name}_binding.c)
-    list(APPEND GEOZL_KERNELS src/${name}/encode_${name}_kernel.c)
-endforeach()
-
-file(GLOB GEOZL_DECODER_BINDINGS CONFIGURE_DEPENDS
-    ${CMAKE_CURRENT_SOURCE_DIR}/src/*/decode_*_binding.c)
-foreach(binding IN LISTS GEOZL_DECODER_BINDINGS)
-    get_filename_component(dir ${binding} DIRECTORY)
-    get_filename_component(name ${dir} NAME)
-    list(APPEND GEOZL_BINDINGS src/${name}/decode_${name}_binding.c)
-    list(APPEND GEOZL_KERNELS src/${name}/decode_${name}_kernel.c)
-endforeach()
-list(APPEND GEOZL_BINDINGS src/pivco_lanes/pivco_lanes.c)
+# A codec is discovered by its bindings, encoder and decoder independently. Each
+# binding has its kernel beside it.
+file(GLOB GEOZL_BINDINGS RELATIVE ${CMAKE_CURRENT_SOURCE_DIR} CONFIGURE_DEPENDS
+    src/codecs/*/encode_*_binding.c src/codecs/*/decode_*_binding.c)
+string(REPLACE _binding.c _kernel.c GEOZL_KERNELS "${GEOZL_BINDINGS}")
+list(APPEND GEOZL_BINDINGS src/codecs/lanes/pivco_lanes.c)
 # The rest of the kernels library, which the glob above cannot find because none
 # of it is a codec. It is here so a Python caller reaches it without OpenZL: the
-# coefficient blob's serializer, the wp_static trainer, the recipe parsers that
-# turn an error string into a bound, the noise fit the sqrt quantizer needs, and
-# the report of which vector paths this build carries.
+# rules of a chain, the coefficient blob's serializer, the wp_static trainer, the
+# grids that the quantizers cut, the noise fit the sqrt quantizer needs, and the
+# report of which vector paths this build carries.
 list(APPEND GEOZL_KERNELS
-    src/coeffs/coeffs.c
-    src/wp_static/train_wp_static.c
-    src/lossy/lossy_recipe.c
-    src/quant_linear/quant_linear_spec.c
-    src/quant_log/quant_log_spec.c
-    src/quant_sqrt/quant_sqrt_spec.c
-    src/quant_sqrt/quant_sqrt_fit.c
+    src/api/chain.c
+    src/api/coeffs.c
+    src/api/products.c
+    src/api/quant.c
+    src/codecs/wp_static/train_wp_static.c
+    src/codecs/quant_linear/quant_linear_spec.c
+    src/codecs/quant_log/quant_log_spec.c
+    src/codecs/quant_sqrt/quant_sqrt_spec.c
+    src/codecs/quant_sqrt/quant_sqrt_fit.c
     src/common/simd.c
     src/common/version.c)
+# A codec of many files, its two kernels are only the way in.
+file(GLOB GEOZL_WAVELET_PARTS RELATIVE ${CMAKE_CURRENT_SOURCE_DIR}
+    CONFIGURE_DEPENDS src/codecs/wavelet/decode/*.c src/codecs/wavelet/encode/*.c)
+list(APPEND GEOZL_KERNELS src/codecs/wavelet/groups.c
+    src/codecs/wavelet/layout.c ${GEOZL_WAVELET_PARTS})
+# Decoders of retired codecs, which GeoZL 1.0 deletes.
+list(APPEND GEOZL_BINDINGS src/legacy/legacy.c)
+list(APPEND GEOZL_KERNELS src/legacy/planar_zigzag.c src/legacy/med_zigzag.c)
 
 # The R package vendors VERSION beside core/ too.
 set(GEOZL_VERSION_FILE "${CMAKE_CURRENT_SOURCE_DIR}/../VERSION")
@@ -213,9 +220,11 @@ if(GEOZL_BUILD_FULL)
     add_library(geozl ${GEOZL_LIB_TYPE}
         ${GEOZL_BINDINGS}
         ${GEOZL_KERNELS}
-        src/2d/2d.c
-        src/encoder_registry.c
-        src/decoder_registry.c)
+        src/api/2d.c
+        src/api/chain_graph.c
+        src/api/dctx_pool.c
+        src/api/encoder_registry.c
+        src/api/decoder_registry.c)
     add_library(geozl::geozl ALIAS geozl)
 
     # OpenZL is PUBLIC, a C consumer runs the graph itself. src is private for the
@@ -245,24 +254,25 @@ if(GEOZL_BUILD_FULL)
     endif()
     if(GEOZL_BUILD_GPU)
         find_package(Threads REQUIRED)
+        # A codec that opens on a GPU keeps the host side of it in its gpu folder.
+        file(GLOB GEOZL_CODEC_GPU RELATIVE ${CMAKE_CURRENT_SOURCE_DIR}
+            CONFIGURE_DEPENDS src/codecs/*/gpu/*.c)
         target_sources(geozl PRIVATE
-            src/gpu/frame_batch.c
-            src/gpu/pfor_capture.c
-            src/gpu/pfor_decode.c
-            src/gpu/pfor_plan.c
-            src/gpu/pfor_plan_parallel.c
-            src/gpu/pivco_capture.c
-            src/gpu/pivco_decode.c
-            src/gpu/pivco_plan.c
-            src/gpu/pivco_plan_parallel.c
-            src/gpu/planar_scan.c
-            src/gpu/runtime.c
-            src/gpu/staging_arena.c
-            src/gpu/decode.c)
+            src/api/gpu_decode.c
+            src/api/gpu_dlpack.c
+            src/api/gpu_sycl.c
+            ${GEOZL_CODEC_GPU}
+            src/runtime/codec.c
+            src/runtime/runtime.c
+            src/runtime/staging_arena.c)
         target_link_libraries(geozl PRIVATE Threads::Threads)
-        # Ship PTX, Metal source and SPIR-V in the library. Slang is not
+        # Ship PTX, HIP and Metal source and SPIR-V in the library. Slang is not
         # needed to build or run it.
-        if(APPLE)
+        # Keep WGSL in JavaScript so pages load it only for GPU decoding.
+        if(EMSCRIPTEN)
+            set(GEOZL_GPU_MODULE_KINDS wgsl)
+            set(GEOZL_GPU_MODULES_JS ${CMAKE_CURRENT_BINARY_DIR}/wasm/geozl_wgsl.js)
+        elseif(APPLE)
             set(GEOZL_GPU_MODULE_KINDS metal)
         else()
             set(GEOZL_GPU_MODULE_KINDS ptx)
@@ -270,7 +280,10 @@ if(GEOZL_BUILD_FULL)
         if(GEOZL_GPU_VULKAN)
             list(APPEND GEOZL_GPU_MODULE_KINDS spv)
         endif()
-        set(GEOZL_GPU_MODULE_DIR ${CMAKE_CURRENT_SOURCE_DIR}/src/gpu/modules)
+        if(GEOZL_GPU_HIP)
+            list(APPEND GEOZL_GPU_MODULE_KINDS hip)
+        endif()
+        set(GEOZL_GPU_MODULE_DIR ${CMAKE_CURRENT_SOURCE_DIR}/modules)
         set(GEOZL_GPU_MODULES_C ${CMAKE_CURRENT_BINARY_DIR}/gpu_modules.c)
         set(GEOZL_GPU_MODULE_FILES "")
         foreach(kind IN LISTS GEOZL_GPU_MODULE_KINDS)
@@ -279,39 +292,48 @@ if(GEOZL_BUILD_FULL)
         endforeach()
         string(REPLACE ";" "," GEOZL_GPU_MODULE_LIST "${GEOZL_GPU_MODULE_KINDS}")
         add_custom_command(
-            OUTPUT ${GEOZL_GPU_MODULES_C}
+            OUTPUT ${GEOZL_GPU_MODULES_C} ${GEOZL_GPU_MODULES_JS}
             COMMAND ${CMAKE_COMMAND} -DMODULE_DIR=${GEOZL_GPU_MODULE_DIR}
                     -DEXTENSIONS=${GEOZL_GPU_MODULE_LIST}
                     -DOUTPUT=${GEOZL_GPU_MODULES_C}
-                    -P ${CMAKE_CURRENT_SOURCE_DIR}/src/gpu/embed_modules.cmake
+                    -DJS_OUTPUT=${GEOZL_GPU_MODULES_JS}
+                    -P ${CMAKE_CURRENT_SOURCE_DIR}/src/runtime/embed_modules.cmake
             DEPENDS ${GEOZL_GPU_MODULE_FILES}
-                    ${CMAKE_CURRENT_SOURCE_DIR}/src/gpu/embed_modules.cmake
+                    ${CMAKE_CURRENT_SOURCE_DIR}/src/runtime/embed_modules.cmake
             VERBATIM)
         target_sources(geozl PRIVATE ${GEOZL_GPU_MODULES_C})
-        if(APPLE)
+        if(EMSCRIPTEN)
+            target_sources(geozl PRIVATE src/runtime/runtime_webgpu.c)
+            target_compile_definitions(geozl PRIVATE GEOZL_GPU_WEBGPU)
+            set(GEOZL_WEBGPU_JS ${CMAKE_CURRENT_SOURCE_DIR}/src/runtime/runtime_webgpu.js)
+            target_link_options(geozl INTERFACE "SHELL:--js-library ${GEOZL_WEBGPU_JS}")
+            set_property(TARGET geozl PROPERTY INTERFACE_LINK_DEPENDS ${GEOZL_WEBGPU_JS})
+        elseif(APPLE)
             enable_language(OBJC)
-            target_sources(geozl PRIVATE src/gpu/runtime_metal.m)
+            target_sources(geozl PRIVATE src/runtime/runtime_metal.m)
             target_compile_definitions(geozl PRIVATE GEOZL_GPU_METAL)
             target_compile_options(geozl PRIVATE
                 $<$<COMPILE_LANGUAGE:OBJC>:-fobjc-arc>
                 $<$<COMPILE_LANGUAGE:OBJC>:-fvisibility=hidden>)
             target_link_libraries(geozl PRIVATE
                 "-framework Metal" "-framework Foundation")
-        elseif(UNIX)
-            target_sources(geozl PRIVATE src/gpu/runtime_cuda.c)
+        else()
+            target_sources(geozl PRIVATE src/runtime/runtime_cuda.c)
             target_compile_definitions(geozl PRIVATE GEOZL_GPU_CUDA)
             target_link_libraries(geozl PRIVATE ${CMAKE_DL_LIBS})
-        else()
-            message(FATAL_ERROR
-                "GEOZL_BUILD_GPU is not supported on this platform")
         endif()
         if(GEOZL_GPU_VULKAN)
-            target_sources(geozl PRIVATE src/gpu/runtime_vulkan.c)
+            target_sources(geozl PRIVATE src/runtime/runtime_vulkan.c)
             target_compile_definitions(geozl PRIVATE GEOZL_GPU_VULKAN)
             target_link_libraries(geozl PRIVATE ${CMAKE_DL_LIBS})
         endif()
+        if(GEOZL_GPU_HIP)
+            target_sources(geozl PRIVATE src/runtime/runtime_hip.c)
+            target_compile_definitions(geozl PRIVATE GEOZL_GPU_HIP)
+            target_link_libraries(geozl PRIVATE ${CMAKE_DL_LIBS})
+        endif()
     else()
-        target_sources(geozl PRIVATE src/gpu/unavailable.c)
+        target_sources(geozl PRIVATE src/api/gpu_unavailable.c)
     endif()
     if(GEOZL_LIBM)
         target_link_libraries(geozl PRIVATE ${GEOZL_LIBM})
@@ -337,7 +359,7 @@ if(GEOZL_BUILD_FULL)
             -sEXPORT_ES6=1
             -sEXPORT_NAME=geozlModule
             -sEXPORTED_FUNCTIONS=
-            -sEXPORTED_RUNTIME_METHODS=HEAPU8,HEAPU64,UTF8ToString
+            -sEXPORTED_RUNTIME_METHODS=HEAPU8,HEAPU64,UTF8ToString,geozlWebgpu
             -sENVIRONMENT=web,worker,node)
         set_target_properties(geozl_wasm_module PROPERTIES
             OUTPUT_NAME "geozl"
@@ -362,6 +384,7 @@ if(GEOZL_BUILD_FULL)
         install(FILES
             ${CMAKE_CURRENT_BINARY_DIR}/wasm/geozl.js
             ${CMAKE_CURRENT_BINARY_DIR}/wasm/geozl.wasm
+            ${CMAKE_CURRENT_BINARY_DIR}/wasm/geozl_wgsl.js
             ${CMAKE_CURRENT_SOURCE_DIR}/../tools/wasm/js/geozl_api.js
             ${CMAKE_CURRENT_SOURCE_DIR}/../tools/wasm/js/geozl_api.d.ts
             ${CMAKE_CURRENT_SOURCE_DIR}/../tools/wasm/js/package.json
@@ -373,23 +396,27 @@ if(GEOZL_BUILD_FULL)
                           LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR})
     install(DIRECTORY include/geozl DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
 
-    # libFuzzer harness over the decode path. Needs clang, and GEOZL_SANITIZE=ON
+    # libFuzzer harnesses over whole frames. Need clang, and GEOZL_SANITIZE=ON
     # so ASan and UBSan see the decoders. The instrumentation itself is set
     # globally above, this only pulls in libFuzzer's main.
     if(GEOZL_BUILD_FUZZERS)
-        foreach(fz decode binding)
+        foreach(fz decode binding roundtrip)
             add_executable(geozl_${fz}_fuzzer
                 ${CMAKE_CURRENT_SOURCE_DIR}/../fuzz/${fz}_fuzzer.c)
             target_link_libraries(geozl_${fz}_fuzzer PRIVATE geozl)
-            target_compile_options(geozl_${fz}_fuzzer PRIVATE ${GEOZL_WARN})
+            # roundtrip asserts bounds, so its arithmetic is the library's.
+            target_compile_options(geozl_${fz}_fuzzer PRIVATE ${GEOZL_WARN} ${GEOZL_FP})
             target_link_options(geozl_${fz}_fuzzer PRIVATE -fsanitize=fuzzer)
+            if(GEOZL_LIBM)
+                target_link_libraries(geozl_${fz}_fuzzer PRIVATE ${GEOZL_LIBM})
+            endif()
         endforeach()
 
         # A mutator hardly ever produces a frame that still parses, so the
         # decode fuzzer spends its budget in the OpenZL frame reader and rarely
         # reaches a quantizer at all. These drive the codecs directly and assert
         # the bound on the way back out. Kernels only, no OpenZL.
-        foreach(fz roundtrip lossy_recipe quant_linear quant_log quant_sqrt pfor coeffs)
+        foreach(fz quant_linear quant_log quant_sqrt pfor coeffs)
             add_executable(geozl_${fz}_fuzzer
                 ${CMAKE_CURRENT_SOURCE_DIR}/../fuzz/${fz}_fuzzer.c
                 ${GEOZL_KERNELS})
@@ -407,25 +434,29 @@ if(GEOZL_BUILD_FULL)
 
         # Fuzz the host planners that validate frames before GPU kernels read them.
         find_package(Threads REQUIRED)
-        add_executable(geozl_gpu_plan_fuzzer
-            ${CMAKE_CURRENT_SOURCE_DIR}/../fuzz/gpu_plan_fuzzer.c
-            src/gpu/pfor_plan.c
-            src/gpu/pfor_plan_parallel.c
-            src/gpu/pivco_plan.c
-            src/gpu/pivco_plan_parallel.c
-            ${GEOZL_KERNELS})
-        target_include_directories(geozl_gpu_plan_fuzzer PRIVATE
-            ${CMAKE_CURRENT_SOURCE_DIR}/include
-            ${CMAKE_CURRENT_SOURCE_DIR}/src
-            ${CMAKE_CURRENT_SOURCE_DIR}/src/gpu
-            ${GEOZL_OPENZL_DIR}/src)
-        target_compile_options(geozl_gpu_plan_fuzzer PRIVATE ${GEOZL_WARN} ${GEOZL_FP})
-        target_link_options(geozl_gpu_plan_fuzzer PRIVATE -fsanitize=fuzzer)
-        target_link_libraries(geozl_gpu_plan_fuzzer PRIVATE
-            ${GEOZL_OPENZL_TARGET} Threads::Threads)
-        if(GEOZL_LIBM)
-            target_link_libraries(geozl_gpu_plan_fuzzer PRIVATE ${GEOZL_LIBM})
-        endif()
+        foreach(fz gpu_plan wavelet_plan)
+            add_executable(geozl_${fz}_fuzzer
+                ${CMAKE_CURRENT_SOURCE_DIR}/../fuzz/${fz}_fuzzer.c
+                src/codecs/pfor/gpu/pfor_plan.c
+                src/codecs/pfor/gpu/pfor_plan_parallel.c
+                src/codecs/lanes/gpu/pivco_plan.c
+                src/codecs/lanes/gpu/pivco_plan_parallel.c
+                src/codecs/planar_zigzag_pfor/gpu/band_plan.c
+                src/codecs/wavelet/gpu/wavelet_frame.c
+                src/codecs/wavelet/gpu/wavelet_plan.c
+                ${GEOZL_KERNELS})
+            target_include_directories(geozl_${fz}_fuzzer PRIVATE
+                ${CMAKE_CURRENT_SOURCE_DIR}/include
+                ${CMAKE_CURRENT_SOURCE_DIR}/src
+                ${GEOZL_OPENZL_DIR}/src)
+            target_compile_options(geozl_${fz}_fuzzer PRIVATE ${GEOZL_WARN} ${GEOZL_FP})
+            target_link_options(geozl_${fz}_fuzzer PRIVATE -fsanitize=fuzzer)
+            target_link_libraries(geozl_${fz}_fuzzer PRIVATE
+                ${GEOZL_OPENZL_TARGET} Threads::Threads)
+            if(GEOZL_LIBM)
+                target_link_libraries(geozl_${fz}_fuzzer PRIVATE ${GEOZL_LIBM})
+            endif()
+        endforeach()
     endif()
 endif()
 

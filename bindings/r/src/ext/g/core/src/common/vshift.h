@@ -5,7 +5,7 @@
 
 #include <stdint.h>
 
-#include "common/simd.h"
+#include "simd.h"
 
 #if GEOZL_SIMD_CAN_AVX2
 

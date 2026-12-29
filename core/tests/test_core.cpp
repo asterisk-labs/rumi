@@ -2322,17 +2322,17 @@ void test_geozl_c_api()
         tile[i] = static_cast<std::uint16_t>(1000 + (i * 7) % 97);
     }
     const std::size_t bytes = tile.size() * sizeof(std::uint16_t);
-    auto open = [&](const char* error, const void* nodata, rumi_dtype dtype,
-                    std::uint32_t planes, rumi_geozl_graph** out) {
-        return rumi_geozl_graph_open("planar>zigzag>zstd", dtype, tile.data(),
-                                     bytes, 16, planes, error, nodata, out);
-    };
-    auto frame_of = [&](rumi_geozl_graph* graph) {
+    const std::size_t shape[2] = {16, 16};
+    const rumi_geozl_codec planar{.kind = RUMI_GEOZL_PLANAR, .axis = -2};
+    const rumi_geozl_codec zigzag{.kind = RUMI_OPENZL_ZIGZAG};
+    const rumi_geozl_codec zstd{.kind = RUMI_OPENZL_ZSTD};
+    using Chain = std::vector<rumi_geozl_codec>;
+    auto frame_of = [&](const Chain& chain) {
         unsigned char* frame = nullptr;
         std::size_t size = 0;
         std::vector<unsigned char> out;
-        if (rumi_geozl_compress(graph, RUMI_DT_UINT16, tile.data(), bytes,
-                                &frame, &size) == RUMI_OK) {
+        if (rumi_geozl_compress(chain.data(), chain.size(), RUMI_DT_UINT16, shape, 2,
+                                tile.data(), &frame, &size) == RUMI_OK) {
             out.assign(frame, frame + size);
         }
         rumi_free(frame);
@@ -2340,9 +2340,8 @@ void test_geozl_c_api()
     };
 
     CASE("a compressed tile is written and reads back unchanged")
-    rumi_geozl_graph* graph = nullptr;
-    EQ(open(nullptr, nullptr, RUMI_DT_UINT16, 1, &graph), RUMI_OK);
-    const std::vector<unsigned char> frame = frame_of(graph);
+    const Chain chain{planar, zigzag, zstd};
+    const std::vector<unsigned char> frame = frame_of(chain);
     OK(!frame.empty());
 
     const unsigned char* frames[1] = {frame.data()};
@@ -2412,152 +2411,124 @@ void test_geozl_c_api()
         std::remove(path.c_str());
     }
 
-    CASE("a zero bound in any spelling is the lossless graph")
-    for (const char* zero : {"", "0", "-0.0", "0%", "LINEAR:MAX_ERROR=0",
-                             "LOG:MAX_ERROR=0e5%", "SQRT:MAX_ERROR=.0N"}) {
-        rumi_geozl_graph* same = nullptr;
-        EQ(open(zero, nullptr, RUMI_DT_UINT16, 1, &same), RUMI_OK);
-        OK(frame_of(same) == frame);
-        OK(rumi_geozl_graph_error(same) == nullptr);
-        rumi_geozl_graph_close(same);
-    }
-    OK(rumi_geozl_graph_error(nullptr) == nullptr);
-
-    CASE("a bare number and a percentage are LINEAR and LOG recipes")
-    for (const auto& [short_form, recipe] :
-         {std::pair{"2", "LINEAR:MAX_ERROR=2"}, std::pair{"1.5%", "LOG:MAX_ERROR=1.5%"}}) {
-        rumi_geozl_graph* a = nullptr;
-        rumi_geozl_graph* b = nullptr;
-        EQ(open(short_form, nullptr, RUMI_DT_UINT16, 1, &a), RUMI_OK);
-        EQ(open(recipe, nullptr, RUMI_DT_UINT16, 1, &b), RUMI_OK);
-        OK(!frame_of(a).empty() && frame_of(a) == frame_of(b));
-        OK(frame_of(a) != frame);
-        OK(rumi_geozl_graph_error(a) && std::strcmp(rumi_geozl_graph_error(a), recipe) == 0);
-        OK(rumi_geozl_graph_error(b) && std::strcmp(rumi_geozl_graph_error(b), recipe) == 0);
-        rumi_geozl_graph_close(a);
-        rumi_geozl_graph_close(b);
-    }
-
-    CASE("threads that share a graph take turns and write the same frames")
+    CASE("threads that share a chain write the same frames")
     {
         std::vector<std::thread> threads;
         std::atomic<int> same{0};
         for (int i = 0; i < 4; ++i) {
             threads.emplace_back([&] {
-                for (int k = 0; k < 25; ++k) same += frame_of(graph) == frame;
+                for (int k = 0; k < 25; ++k) same += frame_of(chain) == frame;
             });
         }
         for (auto& t : threads) t.join();
         EQ(same.load(), 100);
     }
 
-    CASE("a compress call refuses a tile of another dtype")
+    CASE("a quantizer stays within its error")
+    const rumi_geozl_codec linear{.kind = RUMI_GEOZL_QUANT_LINEAR, .error = 3};
+    const std::vector<unsigned char> lossy = frame_of({linear, planar, zigzag, zstd});
+    OK(!lossy.empty() && lossy != frame);
+    const unsigned char* one_lossy[1] = {lossy.data()};
+    const std::size_t lossy_size[1] = {lossy.size()};
+    EQ(rumi_write(path.c_str(), &desc, one_lossy, lossy_size, 1, &blob, &blob_size),
+       RUMI_OK);
+    EQ(rumi_source_file(path.c_str(), &src), RUMI_OK);
+    EQ(rumi_spec_parse(blob, blob_size, &spec), RUMI_OK);
+    if (src && spec) {
+        EQ(rumi_read(src, spec, nullptr, 0, nullptr, 0, 0, 16, 0, 16, nullptr,
+                     back.data(), bytes), RUMI_OK);
+    }
+    int worst = 0;
+    for (std::size_t i = 0; i < tile.size(); ++i) {
+        worst = std::max(worst, std::abs(int{back[i]} - int{tile[i]}));
+    }
+    OK(worst >= 1 && worst <= 3);
+    rumi_spec_destroy(spec);
+    rumi_source_free(src);
+    rumi_free(blob);
+    std::remove(path.c_str());
+
+    CASE("a satellite product is a chain by itself")
+    rumi_geozl_codec product{};
+    EQ(rumi_geozl_product("EcL2A", 20, &product), RUMI_OK);
+    EQ(product.kind, int{RUMI_GEOZL_WAVELET});
+    OK(product.numGroups > 0);
+    EQ(rumi_geozl_chain_check(&product, 1), RUMI_OK);
+    EQ(rumi_geozl_product("EcL3", 20, &product), RUMI_ERR_INVALID);
+    OK(std::strcmp(rumi_last_error(), "there is no satellite product \"EcL3\"") == 0);
+    EQ(rumi_geozl_product(nullptr, 20, &product), RUMI_ERR_INVALID);
+    EQ(rumi_geozl_product("EcL2A", 20, nullptr), RUMI_ERR_INVALID);
+
+    CASE("a chain is refused before there is a tile")
+    EQ(rumi_geozl_chain_check(nullptr, 0), RUMI_ERR_INVALID);
+    OK(std::strcmp(rumi_last_error(), "the chain has no codecs") == 0);
+    const Chain backwards{zstd, planar};
+    EQ(rumi_geozl_chain_check(backwards.data(), backwards.size()), RUMI_ERR_INVALID);
+    OK(std::strcmp(rumi_last_error(),
+                   "Zstd ends a chain, and nothing goes after it") == 0);
+
+    CASE("the other dtypes go through the codecs that only move bits")
     unsigned char* out = nullptr;
     std::size_t out_size = 0;
-    EQ(rumi_geozl_compress(graph, RUMI_DT_INT16, tile.data(), bytes, &out,
-                           &out_size), RUMI_ERR_INVALID);
-    OK(std::strcmp(rumi_last_error(),
-                   "this graph was built for dtype uint16, got int16") == 0);
-    EQ(rumi_geozl_compress(graph, RUMI_DT_UINT16, tile.data(), bytes - 1, &out,
-                           &out_size), RUMI_ERR_INVALID);
-    OK(out == nullptr);
+    for (const auto& [dtype, columns] :
+         {std::pair{RUMI_DT_BFLOAT16, 16}, std::pair{RUMI_DT_COMPLEX32, 8},
+          std::pair{RUMI_DT_COMPLEX64, 4}, std::pair{RUMI_DT_FLOAT8_E5M2, 32}}) {
+        const std::size_t dims[2] = {16, static_cast<std::size_t>(columns)};
+        EQ(rumi_geozl_compress(chain.data(), chain.size(), dtype, dims, 2,
+                               tile.data(), &out, &out_size), RUMI_OK);
+        rumi_free(out);
+        out = nullptr;
+    }
 
-    CASE("GeoZL refuses a partial row and a misaligned tile as invalid input")
-    EQ(rumi_geozl_compress(graph, RUMI_DT_UINT16, tile.data(), 40 * 2, &out,
-                           &out_size), RUMI_ERR_INVALID);
-    OK(std::strstr(rumi_last_error(),
-                   ": 40 samples do not divide into rows of 16 (ZL error code 21)")
-       != nullptr);
-    std::vector<unsigned char> shifted(bytes + 1);
-    std::memcpy(shifted.data() + 1, tile.data(), bytes);
-    EQ(rumi_geozl_compress(graph, RUMI_DT_UINT16, shifted.data() + 1, bytes, &out,
-                           &out_size), RUMI_ERR_INVALID);
-    OK(std::strstr(rumi_last_error(), "src is not aligned to its 2-byte samples")
-       != nullptr);
-    OK(out == nullptr);
-    rumi_geozl_graph_close(graph);
-    rumi_geozl_graph_close(nullptr);
-
-    CASE("a bool tile holds only the bytes 0 and 1")
-    const unsigned char flags[4] = {0, 1, 1, 0};
-    const unsigned char twos[4] = {0, 1, 2, 0};
-    rumi_geozl_graph* mask = nullptr;
-    EQ(rumi_geozl_graph_open("planar>zigzag>zstd", RUMI_DT_BOOL, flags, 4, 2, 1,
-                             nullptr, nullptr, &mask), RUMI_OK);
-    EQ(rumi_geozl_compress(mask, RUMI_DT_BOOL, flags, 4, &out, &out_size), RUMI_OK);
-    rumi_free(out);
-    out = nullptr;
-    EQ(rumi_geozl_compress(mask, RUMI_DT_BOOL, twos, 4, &out, &out_size),
-       RUMI_ERR_INVALID);
-    OK(std::strcmp(rumi_last_error(), "a bool tile holds a byte other than 0 or 1") == 0);
-    OK(out == nullptr);
-    rumi_geozl_graph_close(mask);
-
-    CASE("the core refuses requests GeoZL would misread")
-    rumi_geozl_graph* none = nullptr;
-    const std::uint16_t sentinel = 0;
-    const std::uint16_t half_nan = 0x7E00;
-    const std::uint16_t half_one = 0x3C00;
+    CASE("the core refuses a tile that the chain cannot take")
+    const std::size_t flat[1] = {256};
+    const std::size_t wraps[3] = {std::size_t{1} << 33, std::size_t{1} << 33, 2};
+    const rumi_geozl_codec nodata{.kind = RUMI_GEOZL_NODATA};
     struct Refusal {
-        const char* error;
-        const void* nodata;
-        rumi_dtype dtype;
-        std::uint32_t planes;
-        rumi_status status;
-        const char* message;
+        Chain              chain;
+        rumi_dtype         dtype;
+        const std::size_t* shape;
+        std::size_t        ndim;
+        const void*        tile;
+        const char*        message;
     };
+    const unsigned char twos[4] = {0, 1, 2, 0};
+    const std::size_t four[2] = {2, 2};
+    const auto* shifted = reinterpret_cast<const unsigned char*>(tile.data()) + 1;
+    const std::size_t small[2] = {8, 8};
     const Refusal refusals[] = {
-        {"-1", nullptr, RUMI_DT_UINT16, 1, RUMI_ERR_INVALID,
-         "error must not be negative, got -1"},
-        {"100%", nullptr, RUMI_DT_UINT16, 1, RUMI_ERR_INVALID,
-         "relative error must be between 0% and 100%, got \"100%\""},
-        {"-5%", nullptr, RUMI_DT_UINT16, 1, RUMI_ERR_INVALID,
-         "relative error must be between 0% and 100%, got \"-5%\""},
-        {"ten%", nullptr, RUMI_DT_UINT16, 1, RUMI_ERR_INVALID,
-         "relative error must look like \"10%\", got \"ten%\""},
-        {"inf", nullptr, RUMI_DT_UINT16, 1, RUMI_ERR_INVALID,
-         "error must be finite, got inf"},
-        {"-Infinity", nullptr, RUMI_DT_UINT16, 1, RUMI_ERR_INVALID,
-         "error must be finite, got -Infinity"},
-        {"ten", nullptr, RUMI_DT_UINT16, 1, RUMI_ERR_INVALID,
-         "error must be a number, a percentage such as \"10%\", or a LINEAR, "
-         "LOG or SQRT recipe, got \"ten\""},
-        {nullptr, nullptr, RUMI_DT_UINT16, 3, RUMI_ERR_INVALID,
-         "3 planes do not split 256 elements into whole rows of 16"},
-        {nullptr, nullptr, RUMI_DT_UINT16, 0, RUMI_ERR_INVALID,
-         "width and planes must be positive"},
-        {"1", nullptr, RUMI_DT_BFLOAT16, 1, RUMI_ERR_INVALID,
-         "the quantizers do not support dtype bfloat16"},
-        {nullptr, &sentinel, RUMI_DT_BFLOAT16, 1, RUMI_ERR_INVALID,
-         "nodata needs a dtype geozl knows, got bfloat16"},
-        {nullptr, &half_one, RUMI_DT_FLOAT16, 1, RUMI_ERR_INVALID,
-         "a half float carries no sentinel, NaN still works on one"},
-        {nullptr, nullptr, static_cast<rumi_dtype>(12), 1, RUMI_ERR_INVALID,
-         "unknown dtype"},
+        {backwards, RUMI_DT_UINT16, shape, 2, tile.data(),
+         "Zstd ends a chain, and nothing goes after it"},
+        {chain, static_cast<rumi_dtype>(12), shape, 2, tile.data(), "unknown dtype"},
+        {chain, RUMI_DT_COMPLEX128, four, 2, tile.data(),
+         "dtype complex128 is 16 bytes per element, an OpenZL numeric stream is "
+         "1, 2, 4 or 8"},
+        {{linear, zstd}, RUMI_DT_BFLOAT16, shape, 2, tile.data(),
+         "QuantLinear does not take samples of dtype bfloat16"},
+        {{nodata, zstd}, RUMI_DT_BOOL, four, 2, twos,
+         "Nodata does not take samples of dtype bool"},
+        {chain, RUMI_DT_UINT16, nullptr, 2, tile.data(), "the shape is null"},
+        {chain, RUMI_DT_UINT16, wraps, 3, tile.data(),
+         "the bytes of the tile overflow size_t"},
+        {chain, RUMI_DT_UINT16, shape, 2, nullptr, "the tile is null"},
+        {chain, RUMI_DT_BOOL, four, 2, twos,
+         "a bool tile holds a byte other than 0 or 1"},
+        {chain, RUMI_DT_UINT16, flat, 1, tile.data(),
+         "GeoZL compress failed: Planar works along an axis that a tile of 1 axis "
+         "does not have. Reshape the tile or change the axis (ZL error code 30)"},
+        {chain, RUMI_DT_UINT16, small, 2, shifted,
+         "GeoZL compress failed: src is not aligned to its 2-byte samples "
+         "(ZL error code 21)"},
     };
     for (const Refusal& r : refusals) {
-        EQ(open(r.error, r.nodata, r.dtype, r.planes, &none), r.status);
+        EQ(rumi_geozl_compress(r.chain.data(), r.chain.size(), r.dtype, r.shape,
+                               r.ndim, r.tile, &out, &out_size), RUMI_ERR_INVALID);
         const char* got = rumi_last_error();
         OK(got && std::strcmp(got, r.message) == 0);
-        OK(none == nullptr);
+        OK(out == nullptr);
     }
-    EQ(open(nullptr, &half_nan, RUMI_DT_FLOAT16, 1, &none), RUMI_OK);
-    rumi_geozl_graph_close(none);
-    none = nullptr;
-    EQ(rumi_geozl_graph_open("planar>zigzag>zstd", RUMI_DT_COMPLEX128,
-                             tile.data(), 32, 1, 1, nullptr, nullptr, &none),
-       RUMI_ERR_INVALID);
-    OK(std::strcmp(rumi_last_error(), "dtype complex128 is 16 bytes per element, "
-                   "an OpenZL numeric stream is 1, 2, 4 or 8") == 0);
-    EQ(rumi_geozl_graph_open("no such graph", RUMI_DT_UINT16, tile.data(),
-                             bytes, 16, 1, nullptr, nullptr, &none),
-       RUMI_ERR_INVALID);
-    OK(std::strncmp(rumi_last_error(),
-                    "GeoZL graph failed (method = \"no such graph\"): ", 47) == 0);
-    OK(std::strstr(rumi_last_error(), " (ZL error code ") != nullptr);
-    EQ(rumi_geozl_graph_open(nullptr, RUMI_DT_UINT16, tile.data(), bytes, 16, 1,
-                             nullptr, nullptr, &none), RUMI_ERR_INVALID);
-    OK(none == nullptr);
+    EQ(rumi_geozl_compress(chain.data(), chain.size(), RUMI_DT_UINT16, shape, 2,
+                           tile.data(), nullptr, &out_size), RUMI_ERR_INVALID);
 }
 
 // PROJJSON for the MODIS sinusoidal grid, as pyproj writes it, cut down.

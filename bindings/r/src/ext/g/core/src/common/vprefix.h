@@ -4,7 +4,7 @@
 #ifndef GEOZL_COMMON_VPREFIX_H
 #define GEOZL_COMMON_VPREFIX_H
 
-#include "common/simd.h"
+#include "simd.h"
 
 // Byte shifts stay within 128-bit lanes, so fold the low-half sum into the high
 // half after each ladder.

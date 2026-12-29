@@ -12,7 +12,6 @@
 #include <expected>
 #include <limits>
 #include <memory>
-#include <mutex>
 #include <span>
 #include <string>
 #include <string_view>
@@ -29,8 +28,6 @@
 #else
 #  define RUMI_PRINTF_LIKE(format_index, first_argument)
 #endif
-
-struct geozl_2d_graph_s;
 
 namespace rumi {
 
@@ -1077,40 +1074,16 @@ base_offset(const WriteDesc& desc) noexcept;
 
 // GeoZL compression.
 
-// A GeoZL compression context for one dtype. Threads may share it, and their
-// compress calls take turns.
-class GeozlGraph {
-public:
-    [[nodiscard]] static std::expected<std::unique_ptr<GeozlGraph>, Error>
-    open(const char* method, rumi_dtype dtype, const void* raster,
-         std::size_t n_bytes, std::uint32_t width, std::uint32_t planes,
-         const char* error, const void* nodata);
+[[nodiscard]] std::expected<void, Error>
+geozl_chain_check(const rumi_geozl_codec* chain, std::size_t length);
 
-    ~GeozlGraph();
-    GeozlGraph(const GeozlGraph&) = delete;
-    GeozlGraph& operator=(const GeozlGraph&) = delete;
+[[nodiscard]] std::expected<void, Error>
+geozl_product(const char* name, double rmse, rumi_geozl_codec* out);
 
-    // *out must be released with std::free.
-    [[nodiscard]] std::expected<std::size_t, Error>
-    compress(rumi_dtype dtype, const void* tile, std::size_t n_bytes,
-             unsigned char** out);
-
-    // The normalized error recipe, empty for lossless.
-    [[nodiscard]] const std::string& error() const noexcept { return error_; }
-
-private:
-    struct Close {
-        void operator()(geozl_2d_graph_s* graph) const noexcept;
-    };
-
-    GeozlGraph(rumi_dtype dtype, std::size_t sample_bytes) noexcept;
-    std::unique_ptr<geozl_2d_graph_s, Close> graph_;
-    // A GeoZL graph serves one call at a time.
-    std::mutex        mutex_;
-    rumi_dtype        dtype_;
-    std::size_t       sample_bytes_;
-    std::string       error_;
-    std::string       method_;
-};
+// *out must be released with std::free.
+[[nodiscard]] std::expected<std::size_t, Error>
+geozl_compress(const rumi_geozl_codec* chain, std::size_t length,
+               rumi_dtype dtype, const std::size_t* shape, std::size_t ndim,
+               const void* tile, unsigned char** out);
 
 }  // namespace rumi

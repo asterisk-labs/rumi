@@ -12,6 +12,8 @@ ROOT = Path(__file__).resolve().parents[1]
 PACKAGE = ROOT / "bindings" / "r"
 OPENZL = ROOT / "extern" / "geozl" / "extern" / "openzl"
 MANAGED = (Path("src/ext"), Path("inst/NOTICE"), Path("inst/licenses"))
+# What GeoZL's own R package leaves out, because it builds without a GPU.
+GEOZL_GPU = ("gpu", "runtime", "gpu_decode.c", "gpu_dlpack.c", "gpu_sycl.c")
 
 
 def copy(source: Path, destination: Path, *skip: str) -> None:
@@ -62,12 +64,7 @@ def sync(package: Path) -> None:
     geozl = ROOT / "extern" / "geozl"
     copy(geozl / "VERSION", vendor / "g" / "VERSION")
     for part in ("CMakeLists.txt", "include", "src"):
-        skip = ("gpu",) if part == "src" else ()
-        copy(geozl / "core" / part, vendor / "g" / "core" / part, *skip)
-    copy(
-        geozl / "core" / "src" / "gpu" / "unavailable.c",
-        vendor / "g" / "core" / "src" / "gpu" / "unavailable.c",
-    )
+        copy(geozl / "core" / part, vendor / "g" / "core" / part, *GEOZL_GPU)
     copy_openzl(vendor / "z")
 
     karu = ROOT / "extern" / "karu"

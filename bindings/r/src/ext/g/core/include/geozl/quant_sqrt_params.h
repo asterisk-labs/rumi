@@ -21,15 +21,15 @@ typedef struct {
   double offset;
 } quant_sqrt_params;
 
-// Parsed recipe. A and B may be supplied by quant_sqrt_fit.
+// The bound that the caller asks for, |x - y| <= k * sqrt(a + b*x).
+// quant_sqrt_fit measures a and b.
 typedef struct {
   double k;
   double a;
   double b;
-  unsigned char have_ab;
 } quant_sqrt_spec;
 
-// Statistics used to resolve a recipe.
+// What a grid needs to know of the samples.
 typedef struct {
   double lo;        // smallest sample, signed, +inf when there is none finite
   double hi;        // largest sample, signed, -inf when there is none finite

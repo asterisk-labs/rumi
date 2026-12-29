@@ -1519,48 +1519,50 @@ rumi_read_many_layout(const rumi_read_item* items, size_t n_items,
 
 // Compression.
 
-struct rumi_geozl_graph {
-    std::unique_ptr<rumi::GeozlGraph> impl;
-    explicit rumi_geozl_graph(std::unique_ptr<rumi::GeozlGraph> p) noexcept
-        : impl(std::move(p)) {}
-};
-
 extern "C" rumi_status
-rumi_geozl_graph_open(const char* method, rumi_dtype dtype,
-                      const void* raster, size_t n_bytes,
-                      uint32_t width, uint32_t planes,
-                      const char* error, const void* nodata,
-                      rumi_geozl_graph** out)
+rumi_geozl_chain_check(const rumi_geozl_codec* chain, size_t length)
 {
     return capi_call([&]() -> rumi_status {
-        if (!out) {
-            set_error("rumi_geozl_graph_open: null output");
-            return RUMI_ERR_INVALID;
+        auto checked = rumi::geozl_chain_check(chain, length);
+        if (!checked) {
+            set_error(checked.error().message);
+            return checked.error().status;
         }
-        auto graph = rumi::GeozlGraph::open(method, checked_dtype(dtype), raster,
-                                            n_bytes, width, planes, error, nodata);
-        if (!graph) {
-            set_error(graph.error().message);
-            return graph.error().status;
-        }
-        *out = new rumi_geozl_graph(std::move(*graph));
         return RUMI_OK;
     });
 }
 
 extern "C" rumi_status
-rumi_geozl_compress(rumi_geozl_graph* graph, rumi_dtype dtype,
-                    const void* tile, size_t n_bytes,
+rumi_geozl_product(const char* name, double rmse, rumi_geozl_codec* out)
+{
+    return capi_call([&]() -> rumi_status {
+        if (!name || !out) {
+            set_error("rumi_geozl_product: null argument");
+            return RUMI_ERR_INVALID;
+        }
+        auto found = rumi::geozl_product(name, rmse, out);
+        if (!found) {
+            set_error(found.error().message);
+            return found.error().status;
+        }
+        return RUMI_OK;
+    });
+}
+
+extern "C" rumi_status
+rumi_geozl_compress(const rumi_geozl_codec* chain, size_t length,
+                    rumi_dtype dtype, const size_t* shape, size_t ndim,
+                    const void* tile,
                     unsigned char** out_frame, size_t* out_size)
 {
     return capi_call([&]() -> rumi_status {
-        if (!graph || !out_frame || !out_size) {
-            set_error("rumi_geozl_compress: null argument");
+        if (!out_frame || !out_size) {
+            set_error("rumi_geozl_compress: null output");
             return RUMI_ERR_INVALID;
         }
         unsigned char* frame = nullptr;
-        auto size = graph->impl->compress(checked_dtype(dtype), tile, n_bytes,
-                                          &frame);
+        auto size = rumi::geozl_compress(chain, length, checked_dtype(dtype),
+                                         shape, ndim, tile, &frame);
         if (!size) {
             set_error(size.error().message);
             return size.error().status;
@@ -1569,17 +1571,6 @@ rumi_geozl_compress(rumi_geozl_graph* graph, rumi_dtype dtype,
         *out_size = *size;
         return RUMI_OK;
     });
-}
-
-extern "C" const char* rumi_geozl_graph_error(const rumi_geozl_graph* graph)
-{
-    if (!graph || graph->impl->error().empty()) return nullptr;
-    return graph->impl->error().c_str();
-}
-
-extern "C" void rumi_geozl_graph_close(rumi_geozl_graph* graph)
-{
-    delete graph;
 }
 
 

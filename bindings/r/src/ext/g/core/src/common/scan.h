@@ -7,8 +7,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#include "common/simd.h"
-#include "common/vprefix.h"
+#include "simd.h"
+#include "vprefix.h"
 
 #define GEOZL_SCAN_TAIL(T)                                                     \
   T acc = (i > 0) ? dst[i - 1] : 0;                                            \

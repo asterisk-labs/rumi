@@ -17,6 +17,8 @@ extern "C" {
 #define GEOZL_GPU_DEVICE_CUDA 2
 #define GEOZL_GPU_DEVICE_VULKAN 7
 #define GEOZL_GPU_DEVICE_METAL 8
+#define GEOZL_GPU_DEVICE_HIP 10
+#define GEOZL_GPU_DEVICE_WEBGPU 15
 
 typedef struct GeozlGpu GeozlGpu;
 typedef struct GeozlGpuMemory GeozlGpuMemory;
@@ -45,12 +47,13 @@ typedef struct {
   uint32_t rows;
 } GeozlGpuCopy;
 
-// On CUDA, memory is a CUdeviceptr; on Metal, it is an id<MTLBuffer>.
-// Vulkan uses a VkBuffer from geozl_gpu_alloc on the same device. offset
-// and bytes bound the writable region and must fit the allocation.
-// Copies use only whole samples. CUDA streams belong to the device's
-// primary context, with NULL selecting the legacy default stream.
-// Metal and Vulkan ignore stream.
+// On CUDA, memory is a CUdeviceptr; on HIP, a device pointer; on Metal, it is
+// an id<MTLBuffer>. Vulkan uses a VkBuffer from geozl_gpu_pointer on the same
+// device. WebGPU uses the number from geozlWebgpu.addBuffer for a GPUBuffer.
+// Offset and bytes bound the writable region and must fit the
+// allocation. Copies use only whole samples. A CUDA stream belongs to the
+// device's primary context and a HIP stream to the device, with NULL selecting
+// the default stream. The others ignore stream.
 typedef struct {
   void *memory;
   size_t offset;
@@ -62,11 +65,15 @@ typedef struct {
 // geozl_gpu_create checks that a device exists.
 GEOZL_API int geozl_gpu_available(int deviceType);
 
-// Vulkan lists non-CPU devices before CPU implementations and keeps loader
-// order within each group. A device needs full 32-lane subgroups, either
-// at a fixed size or through subgroup size control.
+// Vulkan lists up to 16 devices, non-CPU devices before CPU implementations,
+// and keeps loader order within each group. A device needs full 32-lane
+// subgroups, either at a fixed size or through subgroup size control.
 //
-// threads limits host threads per decode; 0 uses one thread.
+// A page passes the number from geozlWebgpu.addDevice(device, programs). device
+// is a GPUDevice that supports groups of 32 threads, and programs is the
+// default export of geozl_wgsl.js.
+//
+// threads limits host threads per decode, up to 1024. 0 uses one thread.
 // maxDecodedBytes limits the sum of GeozlGpuFrame.decodedBytes in one call and
 // must be nonzero. With verifyChecksums, device frames check the compressed
 // checksum. Host frames check both checksums. Host staging and device scratch
@@ -83,15 +90,16 @@ GEOZL_API void geozl_gpu_destroy(GeozlGpu *gpu);
 
 // Decode frames and copy samples of sampleBytes bytes into target. With no
 // copies there is nothing to decode. On Metal and Vulkan, target->offset
-// must align to sampleBytes. CUDA aligns the device address plus offset.
-// Vulkan also needs storage buffer offset alignment, which is at most 256.
+// must align to sampleBytes. CUDA and HIP align the device address plus offset.
+// Vulkan and WebGPU also require storage buffer offset alignment, at most 256.
 // Each frame must decode to numeric elements of elementBytes bytes or
 // whole samples. elementBytes must divide sampleBytes. When widths match,
-// single-chunk id>pfor and planar>zigzag>pfor frames with 1- or 2-byte
+// single-chunk pfor and planar_zigzag_pfor frames with 1- or 2-byte
 // elements can decode on the device. So can single-chunk lanes frames
-// with 1-, 2- or 4-byte elements. Others decode into host staging. Copies
-// may address at most 2^32 samples in each frame and the target. An earlier
-// CUDA failure takes precedence.
+// with 1-, 2- or 4-byte elements and wavelet frames, whose elements have 2.
+// Others decode into host staging. Copies may address at most 2^32 samples
+// in each frame and the target. An earlier CUDA or HIP failure takes
+// precedence.
 //
 // forceHost is NULL for automatic routing, or frameCount bytes. A nonzero byte
 // decodes that entire frame on the host before copying its samples to the GPU.
@@ -101,13 +109,15 @@ GEOZL_API void geozl_gpu_destroy(GeozlGpu *gpu);
 // skips its copies and goes on with the other frames. Failures found on the
 // device still fail the call.
 //
-// CUDA decode queues work on target->stream and returns. Metal and Vulkan
-// finish before returning. The caller may then reuse frames[], their bytes,
-// copies[] and forceHost[]. Keep the target and CUDA stream alive until work
-// finishes. A later CUDA call may report an earlier failure. Malformed
-// arguments are rejected before waiting on queued work. A target beyond its
-// CUDA allocation is rejected after the wait. After any failure, the target's
-// contents are unspecified and earlier work may still write to it.
+// CUDA and HIP queue work on target->stream. WebGPU queues it on the device,
+// and a page awaits geozlWebgpu.settled before it decodes again. Metal and
+// Vulkan finish before returning. The caller may then reuse frames[], their
+// bytes, copies[] and forceHost[]. Keep the target alive until work finishes.
+// Keep CUDA and HIP streams alive too. A later call may report a queued
+// failure. Malformed arguments are rejected before waiting on queued work. A
+// target beyond its CUDA or HIP allocation is rejected after the wait. After
+// any failure, the target's contents are unspecified and earlier work may still
+// write to it.
 GEOZL_API int geozl_gpu_decode(GeozlGpu *gpu, const GeozlGpuFrame frames[],
                                size_t frameCount, const GeozlGpuCopy copies[],
                                size_t copyCount, size_t sampleBytes,
@@ -117,13 +127,15 @@ GEOZL_API int geozl_gpu_decode(GeozlGpu *gpu, const GeozlGpuFrame frames[],
                                char *error, size_t errorCapacity);
 
 // Waits for work queued by earlier decodes and reports the first pending
-// failure. Their targets and streams can then be freed or reused.
+// failure. Their targets and streams can then be freed or reused. On WebGPU,
+// await geozlWebgpu.settled before calling this from a page.
 GEOZL_API int geozl_gpu_synchronize(GeozlGpu *gpu, char *error,
                                     size_t errorCapacity);
 
 // Device memory for a target, owned by the caller. geozl_gpu_pointer returns
-// the CUdeviceptr, id<MTLBuffer> or VkBuffer for GeozlGpuTarget.memory.
-// Vulkan targets must be allocated with geozl_gpu_alloc on the same device.
+// the CUdeviceptr, HIP device pointer, id<MTLBuffer> or VkBuffer for
+// GeozlGpuTarget.memory.
+// Vulkan targets must be allocated by GeoZL on the same device.
 // Allocation, pointer access and free may run during a decode. Do not free a
 // target until queued work using it has finished.
 GEOZL_API GeozlGpuMemory *geozl_gpu_alloc(GeozlGpu *gpu, size_t bytes,
@@ -131,14 +143,112 @@ GEOZL_API GeozlGpuMemory *geozl_gpu_alloc(GeozlGpu *gpu, size_t bytes,
 GEOZL_API void *geozl_gpu_pointer(const GeozlGpuMemory *memory);
 GEOZL_API void geozl_gpu_free(GeozlGpuMemory *memory);
 
-// Waits for this decoder's queued work, then copies bytes from the start of
-// memory into host dst. The allocation must come from geozl_gpu_alloc on the
-// same device, and bytes must fit. The caller must finish any writes queued
-// by another decoder first. Invalid arguments fail before the wait. A
-// concurrent decode, synchronize or download on this decoder also fails.
+// Waits for this decoder's queued work, then copies bytes from memory, starting
+// at offset, into host dst. GeoZL must have allocated it on the same device,
+// and the range must fit. The caller must finish any writes queued by another
+// decoder first. Invalid arguments fail before the wait. A concurrent decode,
+// synchronize or download on this decoder also fails. WebGPU cannot download
+// here because a page cannot block while it waits for the GPU.
+//
+// A NULL gpu copies without waiting, so finish every write first. That works
+// during a decode and after geozl_gpu_destroy.
 GEOZL_API int geozl_gpu_download(GeozlGpu *gpu, const GeozlGpuMemory *memory,
-                                 void *dst, size_t bytes, char *error,
+                                 size_t offset, void *dst, size_t bytes,
+                                 char *error, size_t errorCapacity);
+
+// Describes count samples of memory, starting at offset, as a DLPack object
+// that another library can take without a copy. The result is a
+// DLManagedTensorVersioned, or the DLManagedTensor from before DLPack 1 when
+// versioned is 0. It has one dimension. code and bits are the fields of
+// DLDataType for a sample, and offset is a multiple of its size. data is the
+// address of the first sample. On Metal it is the id<MTLBuffer>, with offset in
+// byte_offset.
+//
+// The object keeps the memory alive until its deleter runs. Any thread may call
+// that, even after geozl_gpu_free and geozl_gpu_destroy. Finish every write
+// before handing the object over. Another library cannot read a VkBuffer
+// without its VkDevice, so Vulkan memory fails unless it comes from
+// geozl_gpu_alloc_sycl. That one goes out as SYCL memory of device 0, and
+// PyTorch finds the device in the address.
+GEOZL_API void *geozl_gpu_dlpack(GeozlGpuMemory *memory, size_t offset,
+                                 size_t count, uint8_t code, uint8_t bits,
+                                 int versioned, char *error,
                                  size_t errorCapacity);
+
+// Nonzero when every object of geozl_gpu_dlpack over memory is gone and a
+// decode may reuse it. On CUDA and HIP the deleter of the last object waits for
+// all work of the device, as geozl_gpu_free does, and this call never waits. On
+// Metal, Vulkan, SYCL and WebGPU it is always 0, because GeoZL cannot tell when
+// another library has finished. It cannot see work that the caller queued on
+// geozl_gpu_pointer, such as a decode.
+GEOZL_API int geozl_gpu_idle(const GeozlGpuMemory *memory);
+
+// Memory that another API can import. handle is a dma_buf descriptor on Linux
+// and an NT handle of type OPAQUE_WIN32 on Windows, and it starts at the first
+// byte of the target. bytes is the size to import and may exceed the size asked
+// for. CUDA imports a dma_buf only on Tegra, from Thor on, so on a PC it can
+// use this memory only with Windows. The memory is a dedicated allocation,
+// which an import into Vulkan or of the NT handle into CUDA has to say. uuid
+// and luid are Vulkan's deviceUUID and deviceLUID, which find the same GPU in
+// another API. luid is zero when the driver gives none, as on Linux.
+typedef struct {
+  intptr_t handle;
+  size_t bytes;
+  uint8_t uuid[16];
+  uint8_t luid[8];
+} GeozlGpuExport;
+
+// Allocates a target like geozl_gpu_alloc that another API can use without a
+// copy, such as Level Zero, or CUDA on Windows. Only some Vulkan drivers can do
+// it, and decoding into this memory may be slower. On failure out->handle is
+// -1. Use geozl_gpu_alloc then, and copy the samples.
+//
+// The caller closes out->handle. On Linux that is close, unless the import took
+// ownership of the descriptor. On Windows it is CloseHandle, always, because an
+// import leaves the handle alone. The handle and the imported memory stay valid
+// after geozl_gpu_free and geozl_gpu_destroy.
+//
+// Vulkan has finished writing when geozl_gpu_decode returns. Finish every other
+// use of the memory before decoding into it again. GeoZL does not transfer
+// Vulkan queue family ownership. Mesa's Intel and AMD drivers do not need it,
+// but other drivers may.
+GEOZL_API GeozlGpuMemory *geozl_gpu_alloc_export(GeozlGpu *gpu, size_t bytes,
+                                                 GeozlGpuExport *out,
+                                                 char *error,
+                                                 size_t errorCapacity);
+
+// PyTorch on Intel reads only memory of its own SYCL context. The next two
+// calls put a target there. queue is the address of a sycl::queue on a Level
+// Zero device, as torch.xpu.current_stream().sycl_queue gives it. A process
+// with a queue has loaded SYCL and Level Zero, and GeoZL finds them there, so
+// building it needs neither. It knows SYCL 8 and 9, which come with oneAPI 2025
+// and 2026.
+
+// The Vulkan device that is the GPU of the queue, for geozl_gpu_create, or -1
+// when there is none.
+GEOZL_API int geozl_gpu_sycl_device(const void *queue, char *error,
+                                    size_t errorCapacity);
+
+// Allocates a target like geozl_gpu_alloc that kernels of the queue read
+// without a copy. gpu is a Vulkan decoder on the queue's GPU. *pointer receives
+// the address for those kernels, which is USM device memory in the queue's
+// context. GeozlGpuTarget.memory still takes geozl_gpu_pointer. On failure
+// *pointer is NULL. Use geozl_gpu_alloc then, and copy the samples.
+//
+// Vulkan waits for the decode, so the samples are there when geozl_gpu_decode
+// returns. Before decoding into the memory again, wait for the queue and for
+// any other that reads it. In PyTorch wait for the stream, because
+// torch.xpu.synchronize of PyTorch 2.14.0 returns too early on an Arc A-Series
+// with Windows, which is PyTorch issue 197520.
+//
+// geozl_gpu_free waits for the queue unless it records a graph or the device is
+// lost, then frees the memory for both APIs. It knows no other queue, so keep
+// the memory, or a DLPack object over it, until the work of the others has
+// ended. The memory keeps the queue alive.
+GEOZL_API GeozlGpuMemory *geozl_gpu_alloc_sycl(GeozlGpu *gpu, size_t bytes,
+                                               const void *queue,
+                                               void **pointer, char *error,
+                                               size_t errorCapacity);
 
 #if defined(__cplusplus)
 }

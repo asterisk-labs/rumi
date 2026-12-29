@@ -1,4 +1,4 @@
-#include "common/simd.h"
+#include "simd.h"
 
 #include <stdlib.h>
 #include <string.h>

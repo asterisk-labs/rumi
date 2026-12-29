@@ -19,17 +19,16 @@ void rumi_c_header_contract(void)
                                int, int, const char*,
                                DLManagedTensorVersioned**)
         = rumi_read_many_dlpack;
-    rumi_status (*graph_open)(const char*, rumi_dtype, const void*, size_t,
-                              uint32_t, uint32_t, const char*, const void*,
-                              rumi_geozl_graph**) = rumi_geozl_graph_open;
-    rumi_status (*compress)(rumi_geozl_graph*, rumi_dtype, const void*, size_t,
+    rumi_status (*chain_check)(const rumi_geozl_codec*, size_t)
+        = rumi_geozl_chain_check;
+    rumi_status (*product)(const char*, double, rumi_geozl_codec*)
+        = rumi_geozl_product;
+    rumi_status (*compress)(const rumi_geozl_codec*, size_t, rumi_dtype,
+                            const size_t*, size_t, const void*,
                             unsigned char**, size_t*) = rumi_geozl_compress;
-    const char* (*graph_error)(const rumi_geozl_graph*) = rumi_geozl_graph_error;
-    void (*graph_close)(rumi_geozl_graph*) = rumi_geozl_graph_close;
-    (void)graph_open;
+    (void)chain_check;
+    (void)product;
     (void)compress;
-    (void)graph_error;
-    (void)graph_close;
     (void)many;
     (void)many_dlpack;
     (void)info;

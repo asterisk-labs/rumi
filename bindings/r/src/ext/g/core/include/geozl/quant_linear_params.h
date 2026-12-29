@@ -11,12 +11,12 @@ typedef struct {
   double step;
 } quant_linear_params;
 
-// Parsed recipe before it is resolved for a dtype and raster.
+// The bound that the caller asks for, |x - y| <= max_error.
 typedef struct {
   double max_error;
 } quant_linear_spec;
 
-// Statistics used to resolve a recipe.
+// What a grid needs to know of the samples.
 typedef struct {
   double maxAbs; // largest finite magnitude, or 0
   int anyNegative;

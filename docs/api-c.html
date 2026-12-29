@@ -597,42 +597,58 @@ void rumi_dlpack_capsule_destructor(void* capsule);</code></pre>
       <h2 class="part" id="compression">Compression</h2>
       <p>These functions compress with the <a href="https://asterisk.coop/geozl/" rel="noopener noreferrer">GeoZL</a> linked into Rumi. Python, R and Julia call them; <code>rumi_write</code> stores the bytes it receives without compressing them.</p>
 
-      <h3 id="rumi_geozl_graph_open">rumi_geozl_graph_open, rumi_geozl_graph_close</h3>
-<pre><code class="sig language-c">rumi_status rumi_geozl_graph_open(const char* method, rumi_dtype dtype,
-                                  const void* raster, size_t n_bytes,
-                                  uint32_t width, uint32_t planes,
-                                  const char* error, const void* nodata,
-                                  rumi_geozl_graph** out);
-void rumi_geozl_graph_close(rumi_geozl_graph* graph);</code></pre>
-      <p>Builds a reusable graph for <code>method</code>, such as <code>"planar&gt;zigzag&gt;pfor"</code>, from <code>n_bytes</code> of native <code>dtype</code> samples. Release it with <code>rumi_geozl_graph_close</code>, which accepts <code>NULL</code>. A graph owns a compression context, so threads that share one take turns on it.</p>
+      <h3 id="rumi_geozl_codec">rumi_geozl_codec</h3>
+<pre><code class="sig language-c">typedef struct {
+    int      kind;       /* rumi_geozl_kind */
+    int      axis;       /* DELTA to WP_STATIC, from the last axis when negative */
+    double   error;      /* QUANT_LINEAR to QUANT_SQRT */
+    double   a;          /* QUANT_SQRT, a and b both 0 to fit them to each tile */
+    double   b;
+    uint64_t nodata;     /* NODATA, the bits of the sample */
+    uint64_t divisor;    /* DIVIDE_BY, 0 for the greatest that divides them all */
+    int      level;      /* ZSTD and FIELD_LZ, 0 for the default of OpenZL */
+    int      sort;       /* TOKENIZE_NUMERIC */
+    size_t   numGroups;  /* WAVELET */
+    rumi_geozl_group groups[8];
+} rumi_geozl_codec;</code></pre>
+      <p>One codec of a chain. An array of them is the chain, and a tile goes through them in order. <code>kind</code> is a <code>RUMI_GEOZL_</code> constant for the codecs of GeoZL or a <code>RUMI_OPENZL_</code> one for those of OpenZL, and each codec reads only the fields whose comment names it. Set the others to 0. The struct and its constants are the same as <code>geozl_codec</code> in the <a href="https://asterisk.coop/geozl/api-c.html#c-2d" rel="noopener noreferrer">C API of GeoZL</a>, which explains every field.</p>
       <table class="spec">
-        <tr><th>dtype</th><td>Any sample type of 1, 2, 4 or 8 bytes. Integers and <code>float16</code>, <code>float32</code> and <code>float64</code> take a bound and a sentinel. The others compress losslessly.</td></tr>
-        <tr><th>width, planes</th><td>The row in samples and the number of stacked images, whose row predictors restart. Both are positive, and more than one plane must split the raster into whole rows.</td></tr>
-        <tr><th>error</th><td><code>NULL</code> or <code>""</code> for lossless, a decimal bound such as <code>"0.5"</code> (LINEAR), a percentage such as <code>"1%"</code> (LOG), or a full <code>LINEAR</code>, <code>LOG</code> or <code>SQRT</code> recipe. A zero bound is lossless. The raster fixes the domain a bounded graph accepts later tiles from.</td></tr>
-        <tr><th>nodata</th><td>One <code>dtype</code> sample that marks missing data, or <code>NULL</code>. A NaN sample, or <code>NULL</code> with a NaN in a float raster, keeps every NaN as a hole.</td></tr>
+        <tr><th>axis</th><td>It has no default here. Write -1 for the pixel on the left and -2 for the row above.</td></tr>
+        <tr><th>groups</th><td>The bands that <code>WAVELET</code> codes together. <a href="#rumi_geozl_product"><code>rumi_geozl_product</code></a> writes those of a satellite product.</td></tr>
       </table>
-      <p>Returns <code>RUMI_ERR_INVALID</code> for a recipe, geometry, sample width, sentinel or bound GeoZL refuses, <code>RUMI_ERR_OOM</code> when memory runs out, and <code>RUMI_ERR_INTERNAL</code> for any other GeoZL failure. A GeoZL failure names the method and ends with its ZL error code. The texts match the geozl packages.</p>
 
       <h3 id="rumi_geozl_compress">rumi_geozl_compress</h3>
-<pre><code class="sig language-c">rumi_status rumi_geozl_compress(rumi_geozl_graph* graph, rumi_dtype dtype,
-                                const void* tile, size_t n_bytes,
+<pre><code class="sig language-c">rumi_status rumi_geozl_compress(const rumi_geozl_codec* chain, size_t length,
+                                rumi_dtype dtype, const size_t* shape,
+                                size_t ndim, const void* tile,
                                 unsigned char** out_frame, size_t* out_size);</code></pre>
-      <p>Compresses one tile of the graph's dtype, aligned to its samples. Its shape is not checked against the graph, but a row predictor refuses a tile longer than one row that is not whole rows of the graph's width. A bounded tile outside the graph's domain is refused, and so is a <code>bool</code> tile holding a byte other than 0 or 1, which a read would refuse. <code>*out_frame</code> holds <code>*out_size</code> bytes the caller releases with <code>rumi_free</code>.</p>
-<pre><code class="language-c">rumi_geozl_graph* graph = NULL;
-if (rumi_geozl_graph_open("planar&gt;zigzag&gt;pfor", RUMI_DT_UINT16, tile, tile_bytes,
-                          256, 4, NULL, NULL, &amp;graph) != RUMI_OK) {
-    fprintf(stderr, "%s\n", rumi_last_error());
-    return 1;
-}
+      <p>Compresses one tile of native samples, aligned to them. A chain holds no state, so threads can share one, and it serves tiles of any shape. <code>*out_frame</code> holds <code>*out_size</code> bytes the caller releases with <code>rumi_free</code>.</p>
+      <table class="spec">
+        <tr><th>chain, length</th><td>The codecs and how many they are, from 1 to 64.</td></tr>
+        <tr><th>dtype</th><td>Any sample type of 1, 2, 4 or 8 bytes. <code>NODATA</code> and the quantizers need an integer or <code>float16</code>, <code>float32</code> or <code>float64</code>, and <code>WAVELET</code> needs <code>uint16</code> or <code>int16</code>. A <code>bool</code> tile with a byte other than 0 or 1 is refused, because a read would refuse it.</td></tr>
+        <tr><th>shape, ndim</th><td>The axes of the tile in C order, such as bands, rows and columns.</td></tr>
+      </table>
+<pre><code class="language-c">const rumi_geozl_codec chain[] = {{.kind = RUMI_GEOZL_PLANAR, .axis = -2},
+                                  {.kind = RUMI_OPENZL_ZIGZAG},
+                                  {.kind = RUMI_GEOZL_PFOR}};
+const size_t shape[] = {4, 256, 256};
 unsigned char* frame = NULL;
 size_t frame_size = 0;
-rumi_status status = rumi_geozl_compress(graph, RUMI_DT_UINT16, tile, tile_bytes,
-                                         &amp;frame, &amp;frame_size);
-rumi_geozl_graph_close(graph);</code></pre>
+if (rumi_geozl_compress(chain, 3, RUMI_DT_UINT16, shape, 3, tile,
+                        &amp;frame, &amp;frame_size) != RUMI_OK) {
+    fprintf(stderr, "%s\n", rumi_last_error());
+    return 1;
+}</code></pre>
+      <p>Returns <code>RUMI_ERR_INVALID</code> for a chain, type or tile that GeoZL refuses, <code>RUMI_ERR_OOM</code> when memory runs out, and <code>RUMI_ERR_INTERNAL</code> for any other GeoZL failure, whose message ends with its ZL error code.</p>
 
-      <h3 id="rumi_geozl_graph_error">rumi_geozl_graph_error</h3>
-<pre><code class="sig language-c">const char* rumi_geozl_graph_error(const rumi_geozl_graph* graph);</code></pre>
-      <p>Returns the normalized error recipe, such as <code>"LINEAR:MAX_ERROR=0.5"</code> for a bound of <code>"0.5"</code>, or <code>NULL</code> for a lossless graph. A full recipe comes back as given, without the parameters GeoZL fits from the raster, such as the <code>A</code> and <code>B</code> of a <code>SQRT</code> recipe. The text lives as long as the graph.</p>
+      <h3 id="rumi_geozl_chain_check">rumi_geozl_chain_check</h3>
+<pre><code class="sig language-c">rumi_status rumi_geozl_chain_check(const rumi_geozl_codec* chain, size_t length);</code></pre>
+      <p>Checks the order of the codecs and their numbers before there is a tile. <code>rumi_geozl_compress</code> checks the same, and also what depends on the tile, such as an axis that it lacks.</p>
+
+      <h3 id="rumi_geozl_product">rumi_geozl_product</h3>
+<pre><code class="sig language-c">rumi_status rumi_geozl_product(const char* name, double rmse,
+                               rumi_geozl_codec* out);</code></pre>
+      <p>Writes to <code>out</code> the <code>RUMI_GEOZL_WAVELET</code> for the bands of a satellite product. <code>name</code> is <code>"EcL1C"</code>, <code>"EcL2A"</code>, <code>"EcLandsatL1"</code> or <code>"EcLandsatL2"</code>, and <code>rmse</code> is the largest root mean square error of its bands of reflectance. Another name returns <code>RUMI_ERR_INVALID</code>. The check of the chain refuses an <code>rmse</code> that is not positive.</p>
 
       <h2 class="part" id="writing">Writing</h2>
       <p>A file is written in three steps. The frame helpers give the frames in frame-index order with their decoded shapes, you compress each one with <a href="#compression"><code>rumi_geozl_compress</code></a>, and <code>rumi_write</code> stores the payloads and returns the external header.</p>
@@ -788,9 +804,10 @@ if (rumi_write("scene.rumi", &amp;desc, frames, sizes, n,
         <li><a href="#rumi_dlpack_legacy">rumi_dlpack_legacy, rumi_dlpack_legacy_free</a></li>
         <li><a href="#rumi_dlpack_capsule_api">rumi_dlpack_capsule_api, rumi_dlpack_capsule_destructor</a></li>
         <li><a href="#compression">Compression</a></li>
-        <li><a href="#rumi_geozl_graph_open">rumi_geozl_graph_open, rumi_geozl_graph_close</a></li>
+        <li><a href="#rumi_geozl_codec">rumi_geozl_codec</a></li>
         <li><a href="#rumi_geozl_compress">rumi_geozl_compress</a></li>
-        <li><a href="#rumi_geozl_graph_error">rumi_geozl_graph_error</a></li>
+        <li><a href="#rumi_geozl_chain_check">rumi_geozl_chain_check</a></li>
+        <li><a href="#rumi_geozl_product">rumi_geozl_product</a></li>
         <li><a href="#writing">Writing</a></li>
         <li><a href="#rumi_write">rumi_write</a></li>
         <li><a href="#rumi_write_base_offset">rumi_write_base_offset</a></li>

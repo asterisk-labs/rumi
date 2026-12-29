@@ -16,12 +16,12 @@ typedef struct {
   double step;
 } quant_log_params;
 
-// Parsed recipe before it is resolved for a dtype and raster.
+// The bound that the caller asks for, |x - y| <= rel_err * |x|.
 typedef struct {
   double rel_err;
 } quant_log_spec;
 
-// Statistics used to resolve a recipe.
+// What a grid needs to know of the samples.
 typedef struct {
   double minAbs;    // smallest non-zero magnitude, or +inf if there is none
   double maxAbs;    // largest finite magnitude, or 0
