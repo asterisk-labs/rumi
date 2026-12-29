@@ -37,20 +37,20 @@ the matching native artifact on first use and keeps it in the Julia depot.
 
 `Rumi.frames` cuts an array into frames, you compress each one with the
 [GeoZL](https://asterisk.coop/geozl/) built into the package, `Rumi.GeoZL`, and
-`Rumi.write` stores the payloads and returns the external header. `Rumi.GeoZL`
-covers `graph` and `compress` only, with argument errors that read as in the
-GeoZL packages; `decompress`, `profile` and `coeffs` live in
-[GeoZL.jl](https://asterisk.coop/geozl/).
+`Rumi.write` stores the payloads and returns the external header. A chain lists
+the codecs that a frame goes through, and one chain serves every frame.
 
 ```julia
 using Dates
 using Rumi
 using Rumi: GeoZL
+using Rumi.GeoZL: Pfor, Planar, OpenZL
 
 image = rand(UInt16(0):UInt16(4095), 1024, 1024, 4)
 table = Rumi.frames(image, "b (row h) (col w) -> row col b (h w)"; tile_size=256)
+chain = GeoZL.chain(Planar(), OpenZL.Zigzag(), Pfor())
 for (i, tile) in enumerate(table.data)
-    table.compressed[i] = GeoZL.compress(tile, GeoZL.graph(tile, "planar>zigzag>pfor"))
+    table.compressed[i] = GeoZL.compress(tile, chain)
 end
 header = Rumi.write("scene.rumi", table; bands=["B02", "B03", "B04", "B08"],
                     time=[Date(2025, 8, 8)],
@@ -59,8 +59,12 @@ Base.write("scene.header", header)
 ```
 
 Patterns use the same axis names as Python. Julia holds those axes in reverse,
-so this image is `(X, Y, Band)`, and each frame is ready for `Rumi.GeoZL.graph`.
+so this image is `(X, Y, Band)`, and each frame is ready for `GeoZL.compress`.
 The array's element type sets the file's sample type. Each table records where
 its frames go in `row`, `col`, `band` and `time`, and
 `Rumi.frame_start(size(image), pattern, 256)` gives the first frame's offset
 before anything is compressed.
+
+`Rumi.GeoZL` has the codecs of [GeoZL.jl](https://asterisk.coop/geozl/) and its
+`chain` and `compress`. `profile`, which finds the best chain for a tile, and
+`decompress` are only in that package.

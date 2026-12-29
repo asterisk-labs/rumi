@@ -167,30 +167,29 @@ Rumi.frames(x::AbstractArray, pattern; tile_size=512) -&gt; FrameTable</code></p
       </table>
       <p>Returns a <a href="#types"><code>FrameTable</code></a>, whose <code>row</code>, <code>col</code>, <code>band</code> and <code>time</code> say where each frame belongs. A <code>b h w</code> frame is a Julia array shaped <code>(w, h, band)</code>.</p>
 <pre data-run="skip"><code class="language-julia">using Rumi: GeoZL
+using Rumi.GeoZL: Pfor, Planar, OpenZL
 
 table = Rumi.frames(image, "b (row h) (col w) -&gt; row col b (h w)"; tile_size = 256)
+chain = GeoZL.chain(Planar(), OpenZL.Zigzag(), Pfor())
 for (i, tile) in enumerate(table.data)
-    table.compressed[i] = GeoZL.compress(tile, GeoZL.graph(tile, "planar&gt;zigzag&gt;pfor"))
+    table.compressed[i] = GeoZL.compress(tile, chain)
 end</code></pre>
 
       <h3 id="geozl">GeoZL</h3>
-<pre><code class="sig language-julia">Rumi.GeoZL.graph(x, method; width=nothing, planes=nothing, error=nothing,
-    nodata=nothing) -&gt; Rumi.GeoZL.Graph{T}
-Rumi.GeoZL.compress(x, graph::Rumi.GeoZL.Graph) -&gt; Vector{UInt8}
-Rumi.GeoZL.compress(x; graph::Rumi.GeoZL.Graph) -&gt; Vector{UInt8}</code></pre>
-      <p>Compress frames with the <a href="https://asterisk.coop/geozl/" rel="noopener noreferrer">GeoZL</a> linked into <code>librumi</code>. <code>Rumi.GeoZL</code> covers <code>graph</code> and <code>compress</code> only, and <code>Rumi.write</code> stores the resulting bytes. <code>decompress</code>, <code>profile</code> and <code>coeffs</code> live in <a href="https://asterisk.coop/geozl/" rel="noopener noreferrer">GeoZL.jl</a>. Argument errors read as in the GeoZL packages. <code>librumi</code> makes every check it can see, and the binding only those that need a Julia value, such as a <code>Bool</code> width or a NaN sentinel on an integer array.</p>
+<pre><code class="sig language-julia">Rumi.GeoZL.chain(codecs...) -&gt; Rumi.GeoZL.Chain
+Rumi.GeoZL.compress(x, chain::Rumi.GeoZL.Chain) -&gt; Vector{UInt8}</code></pre>
+      <p>Compress frames with the <a href="https://asterisk.coop/geozl/" rel="noopener noreferrer">GeoZL</a> linked into <code>librumi</code>, and <code>Rumi.write</code> stores the resulting bytes. <code>chain</code> joins codecs, and a tile goes through them in the order they are written. It does not depend on a tile, so build it once and use it for every frame, from any task.</p>
       <table class="spec">
-        <tr><th>x</th><td>An array of a Rumi sample type. <code>missing</code> values take <code>nodata</code>, or NaN in a float array. For a bounded error the graph's <code>x</code> also fixes the domain later tiles must fall in.</td></tr>
-        <tr><th>method</th><td>A recipe such as <code>"planar&gt;zigzag&gt;pfor"</code>.</td></tr>
-        <tr><th>width, planes</th><td>Row width in samples and the number of stacked images, each an integer from 1 to 4294967295. They default to <code>size(x, 1)</code> and, for three or more dimensions, the last one, which is the planes of a <code>b h w</code> frame.</td></tr>
-        <tr><th>error</th><td><code>nothing</code> or <code>0</code> for lossless, a positive number for an absolute bound, a percentage such as <code>"1%"</code> for a relative one, or a full <code>LINEAR</code>, <code>LOG</code> or <code>SQRT</code> recipe.</td></tr>
-        <tr><th>nodata</th><td>A sentinel value that marks missing samples, a real number or NaN on an integer or float array. NaN holes in a float array are kept without one.</td></tr>
-        <tr><th>graph</th><td>The <code>Graph</code> to compress with, by position or by name.</td></tr>
+        <tr><th>codecs</th><td>The codecs of GeoZL are in <code>Rumi.GeoZL</code>, such as <code>Rumi.GeoZL.Planar()</code>, and those of OpenZL in <code>Rumi.GeoZL.OpenZL</code>. They have the names and the arguments of GeoZL.jl, and <a href="https://asterisk.coop/geozl/api-julia.html#codecs" rel="noopener noreferrer">its page</a> lists them all.</td></tr>
+        <tr><th>x</th><td>An array of a Rumi sample type of 1, 2, 4 or 8 bytes. The first dimension runs along a row, as in the frames of <code>Rumi.frames</code>. <code>missing</code> values take the value of <code>Nodata</code>, or NaN in a float array.</td></tr>
+        <tr><th>chain</th><td>What <code>chain</code> returned.</td></tr>
       </table>
-      <p><code>graph</code> returns a <code>Graph{T}</code> for samples of type <code>T</code>, and <code>eltype(g)</code> returns <code>T</code>. Its fields <code>method</code>, <code>width</code>, <code>planes</code>, <code>error</code> and <code>nodata</code> repeat the arguments, with <code>error</code> as the full recipe. <code>dtype</code> holds the Rumi name of <code>T</code>, such as <code>"uint16"</code>, and <code>itemsize</code> its bytes per sample. It prints as GeoZL.jl prints its graphs, with the module in front. <code>compress</code> refuses a tile of another element type, and a bounded tile outside the graph's domain. A <code>Graph</code> holds native state, so tasks that share it take turns; build one per task to compress in parallel.</p>
-<pre data-run="skip"><code class="language-julia">g = Rumi.GeoZL.graph(tile, "planar&gt;zigzag&gt;pfor")
-# Rumi.GeoZL.Graph(planar&gt;zigzag&gt;pfor, uint16, row width 48, 1 plane, lossless)
-frame = Rumi.GeoZL.compress(tile; graph = g)</code></pre>
+      <p>A chain is lossless unless it has a quantizer or <code>Wavelet</code>. A quantizer takes the largest error of a sample, and <code>Wavelet</code> the largest root mean square error of a group of bands. <code>Nodata</code> goes first and keeps the samples without data out of it.</p>
+<pre data-run="skip"><code class="language-julia">using Rumi.GeoZL: Nodata, QuantLinear
+
+lossy = GeoZL.chain(Nodata(0), QuantLinear(2), Planar(), OpenZL.Zigzag(), Pfor())</code></pre>
+      <p>To choose a chain, call <code>GeoZL.profile</code> from <a href="https://asterisk.coop/geozl/" rel="noopener noreferrer">GeoZL.jl</a> on a tile. It tries the usual ones and says how small and how fast each one is. That package also has <code>decompress</code>. Its <code>compress</code> returns the same bytes, so you can store those in <code>compressed</code> too.</p>
+      <p>A bad argument throws <code>ArgumentError</code> with the text of GeoZL.jl, with <code>Rumi.GeoZL</code> in place of <code>GeoZL</code>. So does a tile that the chain cannot take. Any other refusal throws a <a href="#errors"><code>RumiError</code></a>.</p>
 
       <h3 id="write">write</h3>
 <pre><code class="sig language-julia">Rumi.write(path, frames::FrameTable; bands, time, transform=nothing, crs=nothing,

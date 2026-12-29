@@ -1,5 +1,7 @@
 using Dates
 using Rumi
+using Rumi.GeoZL: Delta, EcL2A, Group, Med, Nodata, OpenZL, Pfor, Planar, QuantLinear, QuantLog,
+                  QuantSqrt, Wavelet
 using Test
 
 path = get(ENV, "RUMI_TEST_FILE", joinpath(@__DIR__, "fixtures", "binding.rumi"))
@@ -212,7 +214,7 @@ end
     function packed(x, pattern)
         table = Rumi.frames(x, pattern, 4)
         for (i, data) in enumerate(table.data)
-            table.compressed[i] = Rumi.GeoZL.compress(data, Rumi.GeoZL.graph(data, "planar>zigzag>zstd"))
+            table.compressed[i] = Rumi.GeoZL.compress(data, Rumi.GeoZL.chain(OpenZL.Zstd()))
         end
         return table
     end
@@ -500,196 +502,119 @@ half[[(y * 40 + x) % 89 == 0 for x in 0:39, y in 0:47]] .= NaN16
 wide = [(x * 7919 + y * 104729) % 1000 * 10^12 - 5 * 10^14 for x in 0:39, y in 0:47]
 wide[[(y * 40 + x) % 83 == 0 for x in 0:39, y in 0:47]] .= typemin(Int64)
 
-@testset "GeoZL" begin
+# The message of the ArgumentError that f throws.
+function message(f)
+    try
+        f()
+        return ""
+    catch err
+        return err isa ArgumentError ? err.msg : rethrow()
+    end
+end
+
+# The usual chain, after the codecs given.
+predicted(first...; last=OpenZL.Zstd()) =
+    Rumi.GeoZL.chain(first..., Planar(), OpenZL.Zigzag(), last)
+
+@testset "GeoZL frames" begin
     cases = [
-        "lossless" => (counts, "planar>zigzag>zstd", (;)),
-        "linear" => (counts, "planar>zigzag>pfor", (; error=3)),
-        "linear-float" => (reflectance, "planar>zigzag>zstd", (; error=0.01)),
-        "log" => (reflectance, "planar>zigzag>zstd", (; error="1%")),
-        "sqrt" => (radiance, "planar>zigzag>zstd", (; error="SQRT:MAX_ERROR=0.5N,A=25,B=2")),
-        "sentinel" => (counts, "planar>zigzag>zstd", (; nodata=200)),
-        "nan" => (holes, "planar>zigzag>zstd", (;)),
-        "half" => (half, "planar>zigzag>zstd", (;)),
-        "int64" => (wide, "planar>zigzag>zstd", (; nodata=typemin(Int64))),
+        "lossless" => (counts, predicted()),
+        "bands" => (counts, Rumi.GeoZL.chain(
+            Delta(axis=3), Med(), OpenZL.Zigzag(), OpenZL.TransposeSplit(), OpenZL.Entropy())),
+        "linear" => (counts, predicted(QuantLinear(3); last=Pfor())),
+        "linear-float" => (reflectance, predicted(QuantLinear(0.01))),
+        "log" => (reflectance, predicted(QuantLog("1%"))),
+        "sqrt" => (radiance, predicted(QuantSqrt(0.5; a=25, b=2))),
+        "sentinel" => (counts, predicted(Nodata(200))),
+        "nan" => (holes, predicted(Nodata())),
+        "half" => (half, predicted(Nodata())),
+        "int64" => (wide, predicted(Nodata(typemin(Int64)))),
     ]
-    for (name, (raster, method, options)) in cases
+    for (name, (tile, chain)) in cases
         expected = Base.read(joinpath(@__DIR__, "fixtures", "geozl-$name.frame"))
-        graph = Rumi.GeoZL.graph(raster, method; options...)
-        @test Rumi.GeoZL.compress(raster, graph) == expected
+        @test Rumi.GeoZL.compress(tile, chain) == expected
     end
 
     path = tempname() * ".rumi"
-    table = Rumi.frames(counts, "b (row h) (col w) -> row col (b h w)"; tile_size=16)
-    for (i, data) in enumerate(table.data)
-        table.compressed[i] = Rumi.GeoZL.compress(data, Rumi.GeoZL.graph(data, "planar>zigzag>pfor"))
+    function read_back(x, pattern, chain)
+        table = Rumi.frames(x, pattern; tile_size=16)
+        table.compressed .= Rumi.GeoZL.compress.(table.data, Ref(chain))
+        header = Rumi.write(path, table; bands=string.("B", 1:size(x, 3)), time=["2026-01-01"])
+        return Rumi.read(path, header)
     end
-    header = Rumi.write(path, table; bands=["B02", "B03", "B04"], time=["2026-01-01"])
-    @test Rumi.read(path, header) == counts
-
-    bounded = Rumi.frames(reshape(reflectance, 40, 48, 1), LAYOUT; tile_size=16)
-    for (i, data) in enumerate(bounded.data)
-        graph = Rumi.GeoZL.graph(data, "planar>zigzag>zstd"; error=0.01)
-        bounded.compressed[i] = Rumi.GeoZL.compress(data, graph)
-    end
-    header = Rumi.write(path, bounded; bands=["B04"], time=["2026-01-01"])
-    @test maximum(abs.(Rumi.read(path, header)[:, :, 1] .- reflectance)) <= 0.01
+    @test read_back(counts, "b (row h) (col w) -> row col (b h w)", predicted()) == counts
+    cube = reshape(reflectance, 40, 48, 1)
+    @test maximum(abs.(read_back(cube, LAYOUT, predicted(QuantLinear(0.01))) .- cube)) <= 0.01
+    # A satellite codec takes all its bands in one frame, and its rmse is that of a band.
+    scene = UInt16.([200 + b * 40 + 9 * x + 5 * y for x in 0:39, y in 0:47, b in 0:11])
+    back = read_back(scene, "b (row h) (col w) -> row col (b h w)",
+                     Rumi.GeoZL.chain(EcL2A(rmse=20)))
+    @test maximum(sum(abs2, Float64.(back) .- scene; dims=(1, 2)) ./ (40 * 48)) <= 20^2
     rm(path)
 
-    graph = Rumi.GeoZL.graph(counts, "planar>zigzag>zstd")
-    @test graph isa Rumi.GeoZL.Graph{UInt16}
-    @test eltype(graph) === UInt16
-    @test (graph.method, graph.width, graph.planes, graph.dtype, graph.itemsize,
-           graph.error, graph.nodata) == ("planar>zigzag>zstd", 40, 3, "uint16", 2, nothing, nothing)
-    @test sprint(show, graph) ==
-          "Rumi.GeoZL.Graph(planar>zigzag>zstd, uint16, row width 40, 3 planes, lossless)"
-    floats = Rumi.GeoZL.graph(reflectance, "planar>zigzag>zstd"; error=0.01, planes=2)
-    @test (floats.dtype, floats.itemsize, floats.planes) == ("float32", 4, 2)
-    @test endswith(sprint(show, floats), "float32, row width 40, 2 planes, LINEAR:MAX_ERROR=0.01)")
-    @test Rumi.GeoZL.graph(trues(4, 4), "id>zstd").dtype == "bool"
-    @test Rumi.GeoZL.compress(counts; graph) == Rumi.GeoZL.compress(counts, graph)
-    @test Rumi.GeoZL.graph(UInt8.(1:12), "planar>zigzag>zstd"; width=4).planes == 1
-    zero = Rumi.GeoZL.graph(counts, "planar>zigzag>zstd"; error=0)
-    @test zero.error === nothing
-    @test endswith(sprint(show, zero), "lossless)")
-    @test Rumi.GeoZL.graph(reflectance, "planar>zigzag>zstd"; error=0.01).error ==
-          "LINEAR:MAX_ERROR=0.01"
-    @test Rumi.GeoZL.graph(reflectance, "planar>zigzag>zstd"; error="1%").error ==
-          "LOG:MAX_ERROR=1%"
+    # One chain serves tiles of other shapes and types, and a view or a transpose is
+    # copied to dense samples first.
+    chain = predicted()
+    @test Rumi.GeoZL.compress(view(counts, :, 1:9, :), chain) ==
+          Rumi.GeoZL.compress(counts[:, 1:9, :], chain)
+    @test Rumi.GeoZL.compress(transpose(reflectance), chain) ==
+          Rumi.GeoZL.compress(permutedims(reflectance), chain)
+    @test !isempty(Rumi.GeoZL.compress(zeros(UInt16, 8, 0), chain))
+    @test !isempty(Rumi.GeoZL.compress(trues(4, 4), chain))
+    @test !isempty(Rumi.GeoZL.compress(reinterpret(Rumi.RumiBFloat16, counts), chain))
 
-    # Floats are spelled as Python's repr spells a float64 and NumPy's str a
-    # float32 or float16, so every binding records the same recipe.
-    spellings = Pair{Any,String}[
-        1e-5 => "1e-05", 0.01 => "0.01", 2.0 => "2.0", 1e20 => "1e+20", 1e16 => "1e+16",
-        1e15 => "1000000000000000.0", 123456.789 => "123456.789", 0.0001 => "0.0001",
-        0.00012 => "0.00012", 1.5e-7 => "1.5e-07", 9999999999999998.0 => "9999999999999998.0",
-        1 // 3 => "0.3333333333333333", π => "3.141592653589793", 5e-324 => "5e-324",
-        floatmax(Float64) => "1.7976931348623157e+308", 0.1f0 => "0.1", 1f7 => "1e+07",
-        1.5f-5 => "1.5e-05", 999999f0 => "999999.0", Float16(0.5) => "0.5",
-        Float16(1000) => "1e+03", Float16(0.0001) => "0.0001", 3 => "3", UInt8(2) => "2",
-        -1e-5 => "-1e-05", 0.0 => "0.0",
-    ]
-    for (value, text) in spellings
-        @test Rumi.GeoZL._error_text(value) == text
-    end
-    ramp = reshape(Float64.(1:64), 8, 8)
-    for (value, text) in Pair{Any,String}[1e-5 => "1e-05", 1e20 => "1e+20", 2.0 => "2.0",
-                                          1f7 => "1e+07"]
-        @test Rumi.GeoZL.graph(ramp, "planar>zigzag>zstd"; error=value).error ==
-              "LINEAR:MAX_ERROR=$text"
-    end
-    @test_throws ArgumentError("error must not be negative, got -1e-05") Rumi.GeoZL.graph(
-        ramp, "planar>zigzag>zstd"; error=-1e-5)
-    @test_throws "too small for a Float64" Rumi.GeoZL.graph(ramp, "planar>zigzag>zstd";
-                                                            error=big"1e-400")
-
-    # missing takes the sentinel, or NaN in a float array, and compresses as it.
-    floats = Rumi.GeoZL.graph([1.0 missing; 3.0 4.0], "planar>zigzag>zstd")
-    @test Rumi.GeoZL.compress([1.0 missing; 3.0 4.0], floats) ==
-          Rumi.GeoZL.compress([1.0 NaN; 3.0 4.0], floats)
-    ints = Rumi.GeoZL.graph(Union{Missing,Int16}[1 missing; 3 4], "planar>zigzag>zstd";
-                            nodata=-1)
-    @test Rumi.GeoZL.compress(Union{Missing,Int16}[1 missing; 3 4], ints) ==
-          Rumi.GeoZL.compress(Int16[1 -1; 3 4], ints)
-
-    @test_throws ArgumentError("this graph was built for dtype uint16, got int16") Rumi.GeoZL.compress(
-        Int16.(counts), graph)
-    @test_throws MethodError Rumi.GeoZL.compress(counts, "planar>zigzag>zstd")
-    @test_throws "error must not be negative" Rumi.GeoZL.graph(counts, "planar>zigzag>zstd"; error=-1)
-    @test_throws "between 0% and 100%" Rumi.GeoZL.graph(counts, "planar>zigzag>zstd"; error="100%")
-    @test_throws "whole rows" Rumi.GeoZL.graph(counts, "planar>zigzag>zstd"; planes=7)
-    @test_throws "a half float carries no sentinel" Rumi.GeoZL.graph(
-        Float16.(counts), "planar>zigzag>zstd"; nodata=0)
-    @test_throws "nodata needs" Rumi.GeoZL.graph(trues(4, 4), "planar>zigzag>zstd"; nodata=1)
-    @test_throws ArgumentError("dtype complex128 is 16 bytes per element, an OpenZL numeric " *
-                               "stream is 1, 2, 4 or 8") Rumi.GeoZL.graph(
-        ComplexF64.(counts), "planar>zigzag>zstd")
-    @test_throws ArgumentError("GeoZL graph failed (method = \"no such graph\"): unknown method " *
-                               "\"no such graph\" (ZL error code 21)") Rumi.GeoZL.graph(
-        counts, "no such graph")
-
-    @test_throws "must not be a Bool" Rumi.GeoZL.graph(counts, "planar>zigzag>zstd"; error=true)
-    @test_throws "NUL character" Rumi.GeoZL.graph(reflectance, "planar>zigzag>zstd"; error="1%\0x")
-    for text in ("5", "", "0")
-        @test_throws "error must be a number, a percentage such as" Rumi.GeoZL.graph(
-            counts, "planar>zigzag>zstd"; error=text)
-    end
-    @test_throws "cannot use NaN" Rumi.GeoZL.graph(counts, "planar>zigzag>zstd"; nodata=NaN)
-    @test_throws "does not fit" Rumi.GeoZL.graph(counts, "planar>zigzag>zstd"; nodata=-1)
-    @test_throws "does not fit" Rumi.GeoZL.graph(counts, "planar>zigzag>zstd"; nodata=65536)
-    @test_throws "does not fit" Rumi.GeoZL.graph(Int16.(counts), "planar>zigzag>zstd"; nodata=0.5)
-    @test_throws "does not fit" Rumi.GeoZL.graph(reflectance, "planar>zigzag>zstd"; nodata=1e40)
-    @test_throws "needs `nodata`" Rumi.GeoZL.graph([1, missing], "planar>zigzag>zstd"; width=2)
-    @test_throws "a bool raster needs `nodata`" Rumi.GeoZL.graph(
-        [true, missing], "planar>zigzag>zstd"; width=2)
-    @test_throws "give `width`" Rumi.GeoZL.graph(counts[:, 1, 1], "planar>zigzag>zstd")
-    @test_throws "does not store" Rumi.GeoZL.graph(fill('a', 2, 2), "planar>zigzag>zstd")
+    # missing takes the value of Nodata, or NaN in a float array.
+    @test Rumi.GeoZL.compress([1.0 missing; 3.0 4.0], chain) ==
+          Rumi.GeoZL.compress([1.0 NaN; 3.0 4.0], chain)
+    @test Rumi.GeoZL.compress(Union{Missing,Int16}[1 missing; 3 4], predicted(Nodata(-1))) ==
+          Rumi.GeoZL.compress(Int16[1 -1; 3 4], predicted(Nodata(-1)))
 end
 
-# The checks that need a Julia value are made in the binding, and these
-# messages mirror GeoZL.jl's own tests with Rumi's dtype names. The rest come
-# from librumi, whose texts follow the GeoZL packages.
-@testset "GeoZL argument errors" begin
-    m = "planar>zigzag>pfor"
-    tile = counts[:, :, 1]
-    message(f) = try
-        f()
-        ""
-    catch err
-        err isa ArgumentError ? err.msg : rethrow()
-    end
-    for bad in (3.7, 48.0, "48", true, 0, -1, 2^33, typemax(UInt32) + 1)
-        @test_throws ArgumentError Rumi.GeoZL.graph(vec(tile), m; width=bad)
-        @test_throws ArgumentError Rumi.GeoZL.graph(counts, m; planes=bad)
-    end
-    @test message(() -> Rumi.GeoZL.graph(vec(tile), m; width=3.7)) ==
-          "`width` must be an integer from 1 to 4294967295, got 3.7"
-    @test message(() -> Rumi.GeoZL.graph(counts, m; planes=0)) ==
-          "`planes` must be an integer from 1 to 4294967295, got 0"
-    @test Rumi.GeoZL.graph(vec(tile), m; width=UInt8(40)).width == 40
-    @test Rumi.GeoZL.graph(vec(tile), m; width=big(40), planes=Int8(2)).planes == 2
+@testset "GeoZL chains" begin
+    chain = Rumi.GeoZL.chain(Nodata(NaN32), Planar(axis=2), OpenZL.Zigzag(), Pfor())
+    @test chain == Rumi.GeoZL.chain(Nodata(), Planar(), OpenZL.Zigzag(), Pfor())
+    @test repr(chain) == "Rumi.GeoZL.chain(Nodata(), Planar(), OpenZL.Zigzag(), Pfor())"
+    @test eval(Meta.parse(repr(chain))) == chain
+    # A name that the session did not bring in prints with its module.
+    @test sprint(show, Planar(axis=3); context=:module => Base) == "Rumi.GeoZL.Planar(axis = 3)"
+    @test sprint(show, OpenZL.Zigzag(); context=:module => Base) == "Rumi.GeoZL.OpenZL.Zigzag()"
+    first = Group([2, 3, 4, 8]; rmse=20)
+    second = Group([5, 6, 7, 9, 11, 12]; rmse=20, predicted_by=[first])
+    @test EcL2A(rmse=20) ==
+          Wavelet([first, second, Group([1, 10]; rmse=20, predicted_by=[first, second])])
+end
 
-    @test message(() -> Rumi.GeoZL.graph(tile, "id>zstd\0junk")) ==
-          "`method` must not contain a NUL character"
-    @test message(() -> Rumi.GeoZL.graph(tile, "")) ==
-          "`method` must be a recipe such as \"planar>zigzag>pfor\""
-    @test message(() -> Rumi.GeoZL.graph(reflectance, m; error="LINEAR:MAX_ERROR=2\0junk")) ==
-          "`error` must not contain a NUL character"
-    @test message(() -> Rumi.GeoZL.graph(tile, m; error=true)) == "`error` must not be a Bool"
-    @test message(() -> Rumi.GeoZL.graph(tile, m; error=[1])) ==
-          "`error` must be a number, percentage or recipe, got [1]"
-    # librumi reads "5" as LINEAR and "" as lossless; GeoZL.jl refuses both as text.
-    for (text, shown) in (("5", "\"5\""), ("", "\"\""), ("ten", "\"ten\""))
-        @test message(() -> Rumi.GeoZL.graph(tile, m; error=text)) ==
-              "error must be a number, a percentage such as \"10%\", or a LINEAR, LOG or " *
-              "SQRT recipe, got $shown"
-    end
-    @test message(() -> Rumi.GeoZL.graph(tile, m; error=-1)) == "error must not be negative, got -1"
-    @test message(() -> Rumi.GeoZL.graph(tile, m; error=Inf)) == "error must be finite, got Inf"
-    @test message(() -> Rumi.GeoZL.graph(tile, m; error="ten%")) ==
-          "relative error must look like \"10%\", got \"ten%\""
-    @test message(() -> Rumi.GeoZL.graph(tile, m; error="150%")) ==
-          "relative error must be between 0% and 100%, got \"150%\""
-    @test message(() -> Rumi.GeoZL.graph(UInt16.(1:256), m; width=16, planes=3)) ==
-          "3 planes do not split 256 elements into whole rows of 16"
-    bfloat = reinterpret(Rumi.RumiBFloat16, UInt16.(tile))
-    @test message(() -> Rumi.GeoZL.graph(bfloat, m; error=1)) ==
-          "the quantizers do not support dtype bfloat16"
-    @test message(() -> Rumi.GeoZL.graph(bfloat, m; nodata=0)) ==
-          "nodata needs a dtype geozl knows, got bfloat16"
+# The texts are GeoZL.jl's, with Rumi's names for the dtypes.
+@testset "GeoZL refusals" begin
+    frame(x, codecs...) = Rumi.GeoZL.compress(x, Rumi.GeoZL.chain(codecs..., OpenZL.Zstd()))
+    @test message(() -> Rumi.GeoZL.chain()) == "the chain has no codecs"
+    @test message(() -> Rumi.GeoZL.chain(Pfor(), OpenZL.Zstd())) ==
+          "Pfor ends a chain, and nothing goes after it"
+    @test startswith(message(() -> Rumi.GeoZL.chain(Planar())), "a chain cannot end with Planar.")
+    @test occursin("such as Planar()", message(() -> Rumi.GeoZL.chain(Planar, Pfor())))
+    @test_throws MethodError Rumi.GeoZL.compress(counts, "planar>zigzag>zstd")
 
-    for bad in (true, "5", missing, [1], 1 + 2im, π, Inf, 1.5, -1)
-        @test_throws ArgumentError Rumi.GeoZL.graph(tile, m; nodata=bad)
+    @test message(() -> frame(vec(counts), Planar())) ==
+          "GeoZL compress failed: Planar works along an axis that a tile of 1 axis does not " *
+          "have. Reshape the tile or change the axis (ZL error code 30)"
+    @test occursin("has an infinity", message(() -> frame([1.0 Inf], QuantLinear(1))))
+    @test message(() -> frame(trues(4, 4), QuantLinear(1))) == "QuantLinear does not take Bool samples"
+    @test message(() -> frame(ComplexF64.(counts))) ==
+          "dtype complex128 is 16 bytes per element, an OpenZL numeric stream is 1, 2, 4 or 8"
+    @test message(() -> frame(counts, Nodata())) ==
+          "a uint16 tile has no NaN, so nodata needs a value"
+    for value in (-1, 0.5, 65536, Inf, π)
+        @test message(() -> frame(counts, Nodata(value))) == "nodata $value does not fit uint16"
     end
-    @test message(() -> Rumi.GeoZL.graph(tile, m; nodata=NaN)) ==
-          "a uint16 raster cannot use NaN as nodata"
-    @test message(() -> Rumi.GeoZL.graph(tile, m; nodata=70000)) == "nodata 70000 does not fit uint16"
-    @test message(() -> Rumi.GeoZL.graph(tile, m; nodata=true)) == "`nodata` must be a number, got true"
-    @test message(() -> Rumi.GeoZL.graph(trues(4, 4), "id>zstd"; nodata=0)) ==
-          "nodata needs a dtype geozl knows, got bool"
-    @test message(() -> Rumi.GeoZL.graph([1, missing], m; width=2)) ==
-          "`x` has missing values; a int64 raster needs `nodata` to mark them"
-    @test message(() -> Rumi.GeoZL.compress(Int16.(tile), Rumi.GeoZL.graph(tile, m))) ==
-          "this graph was built for dtype uint16, got int16"
+    @test message(() -> frame(reflectance, Nodata(1e40))) == "nodata 1.0e40 does not fit float32"
+    @test message(() -> frame(half, Nodata(0))) ==
+          "a half float carries no sentinel, NaN still works on one"
+    @test message(() -> frame([1 missing])) == "`x` has missing values, which int64 cannot " *
+                                               "hold. Put Nodata(value) in the chain"
+    @test message(() -> frame([true missing], Nodata(0))) ==
+          "nodata needs an element type GeoZL knows, got bool"
+    @test_throws "does not store" frame(fill('a', 2, 2))
+    @test_throws "only missing values" frame([missing])
 end
 
 const SPHERE = """{"type":"GeographicCRS","name":"MODIS Sphere","datum":{"type":\
