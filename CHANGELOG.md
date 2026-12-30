@@ -4,7 +4,7 @@ Notable user-visible changes are recorded here.
 
 ## [Unreleased]
 
-## [0.38.0] - 2026-12-29
+## [0.38.0] - 2026-12-30
 
 ### Breaking
 
@@ -31,8 +31,12 @@ Notable user-visible changes are recorded here.
   the names and the arguments of the GeoZL packages.
 - `Wavelet` compresses all the bands of a satellite image in one frame, within the root mean
   square error that you give. `EcL1C`, `EcL2A`, `EcLandsatL1` and `EcLandsatL2` give its
-  groups of bands for Sentinel-2 and for Landsat 8 and 9. CUDA and Metal decode its `uint16`
-  frames.
+  groups of bands for Sentinel-2 and for Landsat 8 and 9. Its `uint16` frames decode on the
+  GPU.
+- `device="cuda"` now also reads on NVIDIA GPUs on Windows and, with PyTorch for AMD, on AMD
+  GPUs on Linux x86-64. `device="xpu"` reads on Intel GPUs on Linux and Windows. The samples
+  go into memory that PyTorch uses without a copy.
+- In C, `RUMI_DEVICE_ROCM` opens an AMD GPU and `rumi_gpu_create_sycl` an Intel one.
 - In C, `rumi_geozl_chain_check` checks a chain without a tile and `rumi_geozl_product`
   gives the groups of a satellite product.
 
