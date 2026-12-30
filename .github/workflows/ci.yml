@@ -296,6 +296,7 @@ jobs:
           -DCURL_ROOT="$CONDA_PREFIX"
           -DOPENSSL_ROOT_DIR="$CONDA_PREFIX"
           -DRUMI_BUILD_TESTS=ON
+          -DRUMI_BUILD_GPU=ON
           -DRUMI_WERROR=${{ matrix.werror }}
           -DRUMI_SANITIZE=${{ matrix.sanitize }}
       - name: Build
