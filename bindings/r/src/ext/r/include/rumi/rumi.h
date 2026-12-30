@@ -364,6 +364,8 @@ rumi_plan_ranges(const rumi_spec* spec,
 // Device types follow DLPack.
 #define RUMI_DEVICE_CUDA 2
 #define RUMI_DEVICE_METAL 8
+#define RUMI_DEVICE_ROCM 10
+#define RUMI_DEVICE_ONEAPI 14
 #define RUMI_GPU_DECODE_AUTO 0
 #define RUMI_GPU_DECODE_CPU 1
 
@@ -377,11 +379,19 @@ RUMI_API int rumi_gpu_available(int device_type);
 RUMI_API rumi_status
 rumi_gpu_create(int device_type, int device, size_t threads,
                 size_t max_decoded_bytes, rumi_gpu** out);
+// rumi_gpu_create for RUMI_DEVICE_ONEAPI, an Intel GPU. queue is the address of
+// a sycl::queue on it, as torch.xpu.current_stream().sycl_queue gives it, and
+// has to outlive the context. Read with the DLPack functions, whose tensors
+// that queue uses without a copy. Releasing one waits for queue and for no
+// other, so keep a tensor that another queue reads until that work has ended.
+RUMI_API rumi_status
+rumi_gpu_create_sycl(const void* queue, size_t threads,
+                     size_t max_decoded_bytes, rumi_gpu** out);
 RUMI_API void rumi_gpu_destroy(rumi_gpu* gpu);
-// Wait for queued work and release any target retained by the context.
+// Wait for queued work and let go of the dst of earlier reads.
 RUMI_API rumi_status rumi_gpu_synchronize(rumi_gpu* gpu);
 // Device of the CUDA context current on the calling thread, as a framework's
-// set-device call leaves it, or 0 when none is current. Metal reports 0.
+// set-device call leaves it, or 0 when none is current. The others report 0.
 RUMI_API rumi_status rumi_gpu_current_device(int device_type, int* out);
 
 // All read entry points may be called concurrently. Parsed specs and immutable
@@ -406,14 +416,15 @@ rumi_read(rumi_source*     src,
           const char*      pattern,
           void*            dst,   size_t dst_size);
 
-// GPU form of rumi_read. dst is the backend's native destination: a CUDA
-// device pointer or a Metal MTLBuffer object. stream is the native CUDA stream;
-// pass NULL for Metal. CUDA work may still be pending when this returns. Consume
-// dst on that stream, or make another stream wait on an event recorded after the
-// read. Keep dst alive until the consumer finishes. Metal callers must finish
-// earlier work touching dst before the call; this function finishes its Metal
-// work before returning and retains dst until synchronization, the next read,
-// or context destruction.
+// GPU form of rumi_read. dst is the backend's native destination: a CUDA or
+// ROCm device pointer or a Metal MTLBuffer object. An Intel GPU has none and
+// reads with rumi_read_gpu_dlpack. stream is the native CUDA or HIP stream; pass
+// NULL for Metal. CUDA and ROCm work may still be pending when this returns.
+// Consume dst on that stream, or make another stream wait on an event recorded
+// after the read. Keep dst alive until the consumer finishes. Metal callers must
+// finish earlier work touching dst before the call; this function finishes its
+// Metal work before returning and retains dst until synchronization, the next
+// read, or context destruction.
 // decode_backend chooses the decoder for every selected frame. CPU decodes
 // each complete frame on the host, then places samples on dst. AUTO uses GPU
 // only for supported complete frames. dst stays on the GPU.
@@ -430,10 +441,11 @@ rumi_read_gpu(rumi_gpu*        gpu,
               void*            stream, int decode_backend);
 
 // DLPack form of rumi_read_gpu. It allocates the output on the context's
-// device and returns a kDLCUDA or kDLMetal tensor. decode_backend follows
-// rumi_read_gpu. CUDA work is queued on a stream the context owns and may
-// still be pending; call rumi_dlpack_wait before using *out on another stream.
-// Metal work has finished. Release *out with its deleter or rumi_dlpack_free.
+// device and returns a kDLCUDA, kDLMetal, kDLROCM or kDLOneAPI tensor.
+// decode_backend follows rumi_read_gpu. CUDA work is queued on a stream the
+// context owns and may still be pending; call rumi_dlpack_wait before using
+// *out on another stream. The others have finished. Release *out with its
+// deleter or rumi_dlpack_free.
 RUMI_API rumi_status
 rumi_read_gpu_dlpack(rumi_gpu*        gpu,
                      rumi_source*     src,
@@ -542,8 +554,8 @@ RUMI_API void rumi_dlpack_free(DLManagedTensorVersioned* t);
 // __dlpack__(stream=...) does. stream waits on the device for the read, and
 // the tensor's memory returns to rumi's pool in stream order when it is
 // released, so keep stream alive until then. NULL waits on the host now and
-// for the whole device at release. Call it once, before the first use. CPU and
-// Metal tensors are ready and need no call.
+// for the whole device at release. Call it once, before the first use. Tensors
+// of the other devices are ready and need no call.
 RUMI_API rumi_status
 rumi_dlpack_wait(DLManagedTensorVersioned* t, void* stream);
 

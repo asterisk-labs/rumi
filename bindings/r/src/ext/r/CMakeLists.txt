@@ -76,9 +76,6 @@ endif()
 set(BUILD_SHARED_LIBS OFF)
 set(GEOZL_BUILD_KERNELS_SHARED OFF CACHE BOOL "" FORCE)   # the cffi kernels lib is a Python concern
 set(GEOZL_BUILD_GPU ${RUMI_BUILD_GPU} CACHE BOOL "" FORCE)
-# rumi reads on CUDA and Metal, so leave out the other runtimes and their programs.
-set(GEOZL_GPU_VULKAN OFF CACHE BOOL "" FORCE)
-set(GEOZL_GPU_HIP OFF CACHE BOOL "" FORCE)
 add_subdirectory(${RUMI_GEOZL_DIR}/core ${CMAKE_CURRENT_BINARY_DIR}/geozl EXCLUDE_FROM_ALL)
 target_compile_definitions(geozl PUBLIC GEOZL_STATIC)
 if(APPLE AND RUMI_BUILD_GPU)

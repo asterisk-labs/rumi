@@ -1026,7 +1026,27 @@ rumi_gpu_create(int device_type, int device, size_t threads,
             return RUMI_ERR_INVALID;
         }
         auto decoder = rumi::GpuDecoder::create(
-            device_type, device, threads, max_decoded_bytes);
+            device_type, device, nullptr, threads, max_decoded_bytes);
+        if (!decoder) {
+            set_error(decoder.error().message);
+            return decoder.error().status;
+        }
+        *out = new rumi_gpu(std::move(*decoder));
+        return RUMI_OK;
+    });
+}
+
+extern "C" rumi_status
+rumi_gpu_create_sycl(const void* queue, size_t threads,
+                     size_t max_decoded_bytes, rumi_gpu** out)
+{
+    return capi_call([&]() -> rumi_status {
+        if (!queue || !out) {
+            set_error("rumi_gpu_create_sycl: null argument");
+            return RUMI_ERR_INVALID;
+        }
+        auto decoder = rumi::GpuDecoder::create(
+            RUMI_DEVICE_ONEAPI, 0, queue, threads, max_decoded_bytes);
         if (!decoder) {
             set_error(decoder.error().message);
             return decoder.error().status;
@@ -1052,6 +1072,14 @@ extern "C" rumi_status rumi_gpu_synchronize(rumi_gpu* gpu)
     });
 }
 
+// An Intel GPU decodes with Vulkan, which writes only to GeoZL's own memory.
+static bool takes_destination(const rumi_gpu& gpu)
+{
+    if (gpu.impl->device_type() != RUMI_DEVICE_ONEAPI) return true;
+    set_error("an Intel GPU reads only with the DLPack functions");
+    return false;
+}
+
 extern "C" rumi_status
 rumi_read_gpu(rumi_gpu* gpu, rumi_source* src, const rumi_spec* spec,
               const int* times, size_t n_times,
@@ -1065,6 +1093,7 @@ rumi_read_gpu(rumi_gpu* gpu, rumi_source* src, const rumi_spec* spec,
             set_error("rumi_read_gpu: null argument");
             return RUMI_ERR_INVALID;
         }
+        if (!takes_destination(*gpu)) return RUMI_ERR_UNSUPPORTED;
         if (decode_backend != RUMI_GPU_DECODE_AUTO
             && decode_backend != RUMI_GPU_DECODE_CPU) {
             set_error("invalid GPU decode backend");
@@ -1127,8 +1156,8 @@ finish_gpu_dlpack(rumi::GpuDecoder& gpu, rumi::GpuOutput* memory,
         return finish_read(r);
     }
     DLManagedTensorVersioned* t = rumi::build_gpu_dlpack(
-        memory, gpu.device_type(), gpu.device(), h.dtype,
-        plan.shape.data(), static_cast<int>(plan.shape.size()));
+        memory, h.dtype, plan.shape.data(),
+        static_cast<int>(plan.shape.size()));
     if (!t) {
         rumi::GpuDecoder::release(memory);
         set_error("out of memory allocating DLPack metadata");
@@ -1171,7 +1200,7 @@ rumi_read_gpu_dlpack(rumi_gpu* gpu, rumi_source* src, const rumi_spec* spec,
             std::span<const int>(setup.picked_t),
             std::span<const int>(setup.picked_b),
             y_off, y_size, x_off, x_size, setup.layout,
-            rumi::GpuDecoder::data(*memory), setup.need,
+            rumi::GpuDecoder::target(*memory), setup.need,
             gpu->impl->stream(),
             decode_backend == RUMI_GPU_DECODE_CPU);
         return finish_gpu_dlpack(*gpu->impl, *memory, r, h, setup.layout, out);
@@ -1350,6 +1379,7 @@ rumi_read_many_gpu(rumi_gpu* gpu,
             set_error("rumi_read_many_gpu: null argument");
             return RUMI_ERR_INVALID;
         }
+        if (!takes_destination(*gpu)) return RUMI_ERR_UNSUPPORTED;
         if (decode_backend != RUMI_GPU_DECODE_AUTO
             && decode_backend != RUMI_GPU_DECODE_CPU) {
             set_error("invalid GPU decode backend");
@@ -1417,7 +1447,7 @@ rumi_read_many_gpu_dlpack(rumi_gpu* gpu,
             std::span<const int>(setup.selection.picked_t),
             std::span<const int>(setup.selection.picked_b),
             y_size, x_size, setup.selection.layout,
-            rumi::GpuDecoder::data(*memory), setup.selection.need,
+            rumi::GpuDecoder::target(*memory), setup.selection.need,
             gpu->impl->stream(),
             decode_backend == RUMI_GPU_DECODE_CPU);
         return finish_gpu_dlpack(*gpu->impl, *memory, r, items[0].spec->h,

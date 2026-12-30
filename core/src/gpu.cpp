@@ -5,13 +5,20 @@
 #include "geozl/gpu.h"
 #endif
 
-#if RUMI_BUILD_GPU && !defined(__APPLE__) && !defined(_WIN32)
+#if RUMI_BUILD_GPU && !defined(__APPLE__)
 #define RUMI_GPU_CUDA 1
 #include <atomic>
-#include <dlfcn.h>
 #include <cstring>
 #include <map>
 #include <mutex>
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#else
+#include <dlfcn.h>
+#endif
 #else
 #define RUMI_GPU_CUDA 0
 #endif
@@ -22,6 +29,29 @@
 #include <vector>
 
 namespace rumi {
+
+#if RUMI_BUILD_GPU
+namespace {
+
+// Freed memory is kept for this many outputs, because PyTorch keeps what goes
+// back to the driver and a loop of reads could run out of it.
+constexpr std::size_t KEPT_OUTPUTS = 4;
+
+// Both follow DLPack, but GeoZL decodes on an Intel GPU with Vulkan. 0 when
+// Rumi does not read on device_type.
+int geozl_device_type(int device_type) noexcept
+{
+    switch (device_type) {
+    case RUMI_DEVICE_CUDA: return GEOZL_GPU_DEVICE_CUDA;
+    case RUMI_DEVICE_METAL: return GEOZL_GPU_DEVICE_METAL;
+    case RUMI_DEVICE_ROCM: return GEOZL_GPU_DEVICE_HIP;
+    case RUMI_DEVICE_ONEAPI: return GEOZL_GPU_DEVICE_VULKAN;
+    default: return 0;
+    }
+}
+
+}  // namespace
+#endif
 
 #if RUMI_GPU_CUDA
 namespace {
@@ -96,10 +126,6 @@ struct CudaDevice {
     std::atomic<std::uint64_t> kept{};   // release threshold, under g_cuda_mutex
 };
 
-// The pool keeps freed blocks for this many outputs of the largest size seen
-// and returns the rest to the driver at the next synchronization.
-constexpr std::uint64_t KEPT_OUTPUTS = 4;
-
 // Never destroyed, so a tensor released during process exit still finds them.
 std::mutex& g_cuda_mutex = *new std::mutex;
 bool g_cuda_loaded = false;
@@ -118,13 +144,24 @@ std::expected<void, Error> cuda_check(CUresult result, const char* operation)
 std::expected<void, Error> load_cuda()
 {
     if (g_cuda_loaded) return {};
+#ifdef _WIN32
+    const HMODULE library =
+        LoadLibraryExA("nvcuda.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+    const auto find = [library](const char* symbol) {
+        return reinterpret_cast<void*>(GetProcAddress(library, symbol));
+    };
+#else
     void* library = dlopen("libcuda.so.1", RTLD_NOW | RTLD_LOCAL);
+    const auto find = [library](const char* symbol) {
+        return dlsym(library, symbol);
+    };
+#endif
     if (!library) return fail(RUMI_ERR_UNSUPPORTED, "no NVIDIA driver");
 #define RUMI_CU_RESOLVE(name, symbol, args)                                   \
-    if (void* address = dlsym(library, symbol)) {                             \
+    if (void* address = find(symbol)) {                                       \
         std::memcpy(&name, &address, sizeof(address));                        \
     } else {                                                                  \
-        return fail(RUMI_ERR_UNSUPPORTED, "libcuda lacks " symbol);           \
+        return fail(RUMI_ERR_UNSUPPORTED, "the NVIDIA driver lacks " symbol); \
     }
     RUMI_CU_API(RUMI_CU_RESOLVE)
 #undef RUMI_CU_RESOLVE
@@ -204,8 +241,11 @@ enum class Release { after_read, in_stream, after_device };
 #endif
 
 struct GpuOutput {
+    void* target{};    // where a decode writes
+    void* samples{};   // where the consumer reads, another address only in SYCL
+    DLDevice device{};
 #if RUMI_BUILD_GPU
-    GeozlGpuMemory* metal{};
+    DLManagedTensorVersioned* owner{};   // GeoZL's hold on the memory, not in CUDA
 #endif
 #if RUMI_GPU_CUDA
     CudaDevice* cuda{};
@@ -219,6 +259,16 @@ struct GpuOutput {
 struct GpuDecoder::Impl {
 #if RUMI_BUILD_GPU
     GeozlGpu* gpu{};
+    const void* queue{};   // the sycl::queue that reads the outputs
+    // ROCm outputs, reused once their tensors are gone.
+    struct Block {
+        GeozlGpuMemory* memory{};
+        std::size_t bytes{};
+    };
+    std::array<Block, KEPT_OUTPUTS> blocks{};
+    std::size_t oldest{};
+    GeozlGpuMemory* allocate(std::size_t bytes, std::span<char> message);
+    void drop_blocks() noexcept;
     // Compressed frames land here across reads. Fresh buffers this large
     // come from mmap or a trimmed heap and fault their pages on every read.
     std::unique_ptr<std::byte[]> transfers;
@@ -233,13 +283,37 @@ struct GpuDecoder::Impl {
     int device{};
 };
 
+#if RUMI_BUILD_GPU
+void GpuDecoder::Impl::drop_blocks() noexcept
+{
+    for (Block& block : blocks) {
+        geozl_gpu_free(block.memory);
+        block = {};
+    }
+}
+
+GeozlGpuMemory* GpuDecoder::Impl::allocate(std::size_t bytes,
+                                           std::span<char> message)
+{
+    if (!queue) {
+        return geozl_gpu_alloc(gpu, bytes, message.data(), message.size());
+    }
+    void* samples = nullptr;
+    return geozl_gpu_alloc_sycl(gpu, bytes, queue, &samples, message.data(),
+                                message.size());
+}
+#endif
+
 GpuDecoder::GpuDecoder(std::unique_ptr<Impl> impl) noexcept
     : impl_(std::move(impl)) {}
 
 GpuDecoder::~GpuDecoder()
 {
 #if RUMI_BUILD_GPU
-    if (impl_ && impl_->gpu) geozl_gpu_destroy(impl_->gpu);
+    if (impl_ && impl_->gpu) {
+        impl_->drop_blocks();
+        geozl_gpu_destroy(impl_->gpu);
+    }
 #endif
 #if RUMI_GPU_CUDA
     // Pending work still runs after cuStreamDestroy; the pool returns only
@@ -255,7 +329,7 @@ GpuDecoder::~GpuDecoder()
 bool GpuDecoder::available(int device_type) noexcept
 {
 #if RUMI_BUILD_GPU
-    return geozl_gpu_available(device_type) != 0;
+    return geozl_gpu_available(geozl_device_type(device_type)) != 0;
 #else
     (void) device_type;
     return false;
@@ -263,8 +337,8 @@ bool GpuDecoder::available(int device_type) noexcept
 }
 
 std::expected<std::unique_ptr<GpuDecoder>, Error>
-GpuDecoder::create(int device_type, int device, std::size_t threads,
-                   std::size_t max_decoded_bytes)
+GpuDecoder::create(int device_type, int device, const void* queue,
+                   std::size_t threads, std::size_t max_decoded_bytes)
 {
 #if RUMI_BUILD_GPU
     if (threads > 1024) {
@@ -293,21 +367,36 @@ GpuDecoder::create(int device_type, int device, std::size_t threads,
                     "GPU reads are unavailable while RUMI_VERIFY is enabled");
     }
 
+    std::array<char, 512> message{};
+    if (queue) {
+        device = geozl_gpu_sycl_device(queue, message.data(), message.size());
+        if (device < 0) return fail(RUMI_ERR_UNSUPPORTED, message.data());
+    } else if (device_type == RUMI_DEVICE_ONEAPI) {
+        return fail(RUMI_ERR_INVALID, "an Intel GPU needs a SYCL queue");
+    }
+
     // Own the handle before any later step can fail.
     auto impl = std::make_unique<Impl>();
     impl->max_decoded_bytes = max_decoded_bytes;
     impl->device_type = device_type;
     impl->device = device;
+    impl->queue = queue;
     std::unique_ptr<GpuDecoder> decoder(new GpuDecoder(std::move(impl)));
 
-    std::array<char, 512> message{};
     decoder->impl_->gpu = geozl_gpu_create(
-        device_type, device, static_cast<std::size_t>(requested_threads),
-        max_decoded_bytes, 0,
+        geozl_device_type(device_type), device,
+        static_cast<std::size_t>(requested_threads), max_decoded_bytes, 0,
         message.data(), message.size());
     if (!decoder->impl_->gpu) {
         return fail(RUMI_ERR_UNSUPPORTED,
                     message[0] ? message.data() : "GPU device is unavailable");
+    }
+    if (queue) {
+        // Not every driver shares memory with SYCL. Say so here, where it
+        // cannot be taken for a lack of memory.
+        GeozlGpuMemory* shared = decoder->impl_->allocate(1, message);
+        if (!shared) return fail(RUMI_ERR_UNSUPPORTED, message.data());
+        geozl_gpu_free(shared);
     }
 #if RUMI_GPU_CUDA
     if (device_type == RUMI_DEVICE_CUDA) {
@@ -333,6 +422,7 @@ GpuDecoder::create(int device_type, int device, std::size_t threads,
 #else
     (void) device_type;
     (void) device;
+    (void) queue;
     (void) threads;
     (void) max_decoded_bytes;
     return fail(RUMI_ERR_UNSUPPORTED,
@@ -350,11 +440,6 @@ int GpuDecoder::device_type() const noexcept
     return impl_ ? impl_->device_type : 0;
 }
 
-int GpuDecoder::device() const noexcept
-{
-    return impl_ ? impl_->device : 0;
-}
-
 std::expected<int, Error> GpuDecoder::current_device(int device_type)
 {
 #if RUMI_GPU_CUDA
@@ -369,10 +454,7 @@ std::expected<int, Error> GpuDecoder::current_device(int device_type)
         return cuCtxGetDevice(&device) == CUDA_SUCCESS ? device : 0;
     }
 #endif
-#if RUMI_BUILD_GPU
-    if (device_type == RUMI_DEVICE_METAL) return 0;
-#endif
-    (void) device_type;
+    if (available(device_type)) return 0;
     return fail(RUMI_ERR_UNSUPPORTED, "this rumi build has no such GPU support");
 }
 
@@ -424,7 +506,11 @@ std::expected<GpuOutput*, Error> GpuDecoder::allocate(std::size_t bytes)
             return fail(RUMI_ERR_OOM, r.error().message);
         }
         output->cuda = cuda;
+        output->target = output->samples = reinterpret_cast<void*>(
+            static_cast<std::uintptr_t>(output->pointer));
+        output->device = {kDLCUDA, impl_->device};
         if (cuda->pool) {
+            // The pool returns what is over this at the next synchronization.
             const std::uint64_t want = std::uint64_t{bytes} * KEPT_OUTPUTS;
             if (want > cuda->kept.load(std::memory_order_relaxed)) {
                 std::lock_guard lock(g_cuda_mutex);
@@ -452,12 +538,43 @@ std::expected<GpuOutput*, Error> GpuDecoder::allocate(std::size_t bytes)
     }
 #endif
     std::array<char, 512> message{};
-    output->metal = geozl_gpu_alloc(impl_->gpu, bytes, message.data(),
-                                    message.size());
-    if (!output->metal) {
-        return fail(RUMI_ERR_OOM,
-                    message[0] ? message.data() : "GPU allocation failed");
+    GeozlGpuMemory* memory = nullptr;
+    for (const Impl::Block& block : impl_->blocks) {
+        // In a much larger block, a small output would hold all of it.
+        if (block.bytes >= bytes && block.bytes / 4 <= bytes
+            && geozl_gpu_idle(block.memory)) {
+            memory = block.memory;
+            break;
+        }
     }
+    bool kept = memory != nullptr;
+    if (!memory) {
+        memory = impl_->allocate(bytes, message);
+        if (!memory) {
+            // What the device lacks may be in the blocks.
+            impl_->drop_blocks();
+            memory = impl_->allocate(bytes, message);
+        }
+        if (!memory) {
+            return fail(RUMI_ERR_OOM,
+                        message[0] ? message.data() : "GPU allocation failed");
+        }
+        // Only on ROCm can GeoZL tell when a tensor is gone.
+        if (geozl_gpu_idle(memory)) {
+            Impl::Block& block =
+                impl_->blocks[impl_->oldest++ % impl_->blocks.size()];
+            geozl_gpu_free(block.memory);
+            block = {memory, bytes};
+            kept = true;
+        }
+    }
+    output->target = geozl_gpu_pointer(memory);
+    output->owner = static_cast<DLManagedTensorVersioned*>(geozl_gpu_dlpack(
+        memory, 0, bytes, kDLUInt, 8, 1, message.data(), message.size()));
+    if (!kept) geozl_gpu_free(memory);
+    if (!output->owner) return fail(RUMI_ERR_OOM, message.data());
+    output->samples = output->owner->dl_tensor.data;
+    output->device = output->owner->dl_tensor.device;
     return output.release();
 #else
     (void) bytes;
@@ -476,24 +593,23 @@ std::expected<void, Error> GpuDecoder::finish(GpuOutput* output)
                           "cuEventRecord");
     }
 #endif
-    // Metal work is done; this lets the context drop its retained target.
+    // Only CUDA reads stay pending. ROCm finishes here, and the rest have
+    // finished, so this lets the context drop its retained target.
     (void) output;
     return synchronize();
 }
 
-void* GpuDecoder::data(const GpuOutput* output) noexcept
+void* GpuDecoder::target(const GpuOutput* output) noexcept
 {
-#if RUMI_GPU_CUDA
-    if (output->cuda) {
-        return reinterpret_cast<void*>(static_cast<std::uintptr_t>(output->pointer));
-    }
-#endif
-#if RUMI_BUILD_GPU
-    return geozl_gpu_pointer(output->metal);
-#else
-    (void) output;
-    return nullptr;
-#endif
+    return output->target;
+}
+
+DLTensor GpuDecoder::view(const GpuOutput* output) noexcept
+{
+    DLTensor tensor{};
+    tensor.data = output->samples;
+    tensor.device = output->device;
+    return tensor;
 }
 
 std::expected<void, Error> GpuDecoder::hand_off(GpuOutput* output, void* stream)
@@ -553,10 +669,12 @@ void GpuDecoder::release(GpuOutput* output) noexcept
     }
 #endif
 #if RUMI_BUILD_GPU
-    if (output->metal) geozl_gpu_free(output->metal);
+    // Waits for the work that may still read the memory.
+    if (output->owner) output->owner->deleter(output->owner);
 #endif
     delete output;
 }
+
 std::expected<void, Error> GpuDecoder::synchronize()
 {
 #if RUMI_BUILD_GPU

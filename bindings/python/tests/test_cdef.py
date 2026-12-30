@@ -69,6 +69,8 @@ typedef struct rumi_gpu rumi_gpu;
 int rumi_gpu_available(int device_type);
 rumi_status rumi_gpu_create(int device_type, int device, size_t threads,
                             size_t max_decoded_bytes, rumi_gpu** out);
+rumi_status rumi_gpu_create_sycl(const void* queue, size_t threads,
+                                 size_t max_decoded_bytes, rumi_gpu** out);
 void rumi_gpu_destroy(rumi_gpu* gpu);
 rumi_status rumi_gpu_synchronize(rumi_gpu* gpu);
 rumi_status rumi_gpu_current_device(int device_type, int* out);
@@ -351,7 +353,7 @@ def test_cdef_public_types_match_the_header():
 
 def test_public_c_api_matches_the_recorded_signatures(c_declarations):
     baseline = _declarations(_PUBLIC_API)
-    assert len(baseline) == 53
+    assert len(baseline) == 54
     drift = []
     for name, signature in baseline.items():
         current = c_declarations.get(name)
@@ -381,13 +383,12 @@ def test_public_c_types_match_the_recorded_layouts():
 def test_device_codes_match_the_public_header():
     from rumi._ffi import lib
 
-    header = _HEADER.read_text()
-    cuda = re.search(r"^#define RUMI_DEVICE_CUDA\s+(\d+)$",
-                     header, re.MULTILINE)
-    metal = re.search(r"^#define RUMI_DEVICE_METAL\s+(\d+)$",
-                      header, re.MULTILINE)
-    assert cuda and int(cuda[1]) == lib.RUMI_DEVICE_CUDA == 2
-    assert metal and int(metal[1]) == lib.RUMI_DEVICE_METAL == 8
+    codes = {name: int(code) for name, code in re.findall(
+        r"^#define (RUMI_DEVICE_\w+)\s+(\d+)$", _HEADER.read_text(),
+        re.MULTILINE)}
+    assert codes == {"RUMI_DEVICE_CUDA": 2, "RUMI_DEVICE_METAL": 8,
+                     "RUMI_DEVICE_ROCM": 10, "RUMI_DEVICE_ONEAPI": 14}
+    assert all(getattr(lib, name) == code for name, code in codes.items())
 
 
 def test_the_user_defined_crs_value_matches_the_public_header():

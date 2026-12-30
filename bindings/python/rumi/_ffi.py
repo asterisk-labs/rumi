@@ -200,12 +200,16 @@ typedef struct rumi_gpu rumi_gpu;
 #define RUMI_CRS_USER_DEFINED 32767
 #define RUMI_DEVICE_CUDA 2
 #define RUMI_DEVICE_METAL 8
+#define RUMI_DEVICE_ROCM 10
+#define RUMI_DEVICE_ONEAPI 14
 #define RUMI_GPU_DECODE_AUTO 0
 #define RUMI_GPU_DECODE_CPU 1
 
 int rumi_gpu_available(int device_type);
 rumi_status rumi_gpu_create(int device_type, int device, size_t threads,
                             size_t max_decoded_bytes, rumi_gpu** out);
+rumi_status rumi_gpu_create_sycl(const void* queue, size_t threads,
+                                 size_t max_decoded_bytes, rumi_gpu** out);
 void rumi_gpu_destroy(rumi_gpu* gpu);
 rumi_status rumi_gpu_synchronize(rumi_gpu* gpu);
 rumi_status rumi_gpu_current_device(int device_type, int* out);

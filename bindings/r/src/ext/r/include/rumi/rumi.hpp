@@ -911,8 +911,10 @@ public:
     static bool available(int device_type) noexcept;
     // Device of the calling thread's current context, as frameworks set it.
     [[nodiscard]] static std::expected<int, Error> current_device(int device_type);
+    // queue is the sycl::queue of an Intel GPU, which says what device it is,
+    // and null on the others.
     static std::expected<std::unique_ptr<GpuDecoder>, Error>
-    create(int device_type, int device, std::size_t threads,
+    create(int device_type, int device, const void* queue, std::size_t threads,
            std::size_t max_decoded_bytes);
 
     ~GpuDecoder();
@@ -922,17 +924,19 @@ public:
     [[nodiscard]] std::expected<void, Error> synchronize();
     [[nodiscard]] std::size_t max_decoded_bytes() const noexcept;
     [[nodiscard]] int device_type() const noexcept;
-    [[nodiscard]] int device() const noexcept;
     // Host memory for compressed frames, reused by every read of this decoder
     // and bounded by its decode budget. Empty when it cannot grow.
     [[nodiscard]] std::span<std::byte> transfer_staging(std::size_t bytes) noexcept;
-    // The decoder's own CUDA stream, used by DLPack reads. NULL on Metal.
+    // The decoder's own CUDA stream, used by DLPack reads. NULL on the others.
     [[nodiscard]] void* stream() const noexcept;
     // Device memory that outlives this decoder. release frees it.
     [[nodiscard]] std::expected<GpuOutput*, Error> allocate(std::size_t bytes);
     // Marks output ready after the work queued so far on stream().
     [[nodiscard]] std::expected<void, Error> finish(GpuOutput* output);
-    static void* data(const GpuOutput* output) noexcept;
+    // Where a decode writes output.
+    static void* target(const GpuOutput* output) noexcept;
+    // The address and device of output for its consumer. No shape or dtype.
+    static DLTensor view(const GpuOutput* output) noexcept;
     // Makes stream wait for output on the device and frees output in stream
     // order. NULL stream waits on the host and frees once the device is idle.
     [[nodiscard]] static std::expected<void, Error>
@@ -998,7 +1002,7 @@ build_dlpack(void* data, rumi_dtype dtype,
 
 // Wraps GpuDecoder::allocate memory on a GPU. The tensor deleter releases it.
 [[nodiscard]] DLManagedTensorVersioned*
-build_gpu_dlpack(GpuOutput* memory, int device_type, int device, rumi_dtype dtype,
+build_gpu_dlpack(GpuOutput* memory, rumi_dtype dtype,
                  const std::int64_t* shape, int ndim) noexcept;
 
 // See https://docs.ogc.org/is/19-008r4/19-008r4.html

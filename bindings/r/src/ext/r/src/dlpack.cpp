@@ -161,15 +161,14 @@ build_dlpack(void* data, rumi_dtype dtype,
 }
 
 DLManagedTensorVersioned*
-build_gpu_dlpack(GpuOutput* memory, int device_type, int device, rumi_dtype dtype,
+build_gpu_dlpack(GpuOutput* memory, rumi_dtype dtype,
                  const std::int64_t* shape, int ndim) noexcept
 {
-    DLManagedTensorVersioned* self = build_dlpack(
-        GpuDecoder::data(memory), dtype, shape, ndim);
+    const DLTensor view = GpuDecoder::view(memory);
+    DLManagedTensorVersioned* self = build_dlpack(view.data, dtype, shape, ndim);
     if (!self) return nullptr;
     self->manager_ctx = memory;
-    self->dl_tensor.device = DLDevice{static_cast<DLDeviceType>(device_type),
-                                      device};
+    self->dl_tensor.device = view.device;
     return self;
 }
 
