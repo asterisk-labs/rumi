@@ -4,6 +4,8 @@ Notable user-visible changes are recorded here.
 
 ## [Unreleased]
 
+## [0.38.0] - 2026-12-29
+
 ### Breaking
 
 - Chains of codecs replace the text recipes and the graphs of GeoZL. With
@@ -944,7 +946,8 @@ Notable user-visible changes are recorded here.
 - Reads use positional I/O and validate payload bounds before allocation.
 - Release wheels target Linux x86-64 and macOS arm64.
 
-[Unreleased]: https://github.com/asterisk-labs/rumi/compare/v0.37.0...HEAD
+[Unreleased]: https://github.com/asterisk-labs/rumi/compare/v0.38.0...HEAD
+[0.38.0]: https://github.com/asterisk-labs/rumi/compare/v0.37.0...v0.38.0
 [0.37.0]: https://github.com/asterisk-labs/rumi/compare/v0.36.0...v0.37.0
 [0.36.0]: https://github.com/asterisk-labs/rumi/compare/v0.35.0...v0.36.0
 [0.35.0]: https://github.com/asterisk-labs/rumi/compare/v0.34.0...v0.35.0

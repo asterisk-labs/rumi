@@ -18,7 +18,7 @@ each frame may use its own chain of codecs. A small external header locates ever
 frame without opening the file, so a read fetches and decodes only the frames its
 selection touches.
 
-This skill describes **rumi 0.37.0** (GeoZL 0.40.0, OpenZL
+This skill describes **rumi 0.38.0** (GeoZL 0.40.0, OpenZL
 `b7f498b`, Karu 0.7.0).
 Check `rumi.__version__`. If it differs, trust the installed source, `SPEC.md`
 and `CHANGELOG.md` over this file.
