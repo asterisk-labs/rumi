@@ -461,9 +461,11 @@ rumi_status rumi_read_many_layout(const rumi_read_item* items, size_t n_items,
       <p>Check the selection, window and layout without fetching data. The functions return the <a href="#rumi_compile_layout">output layout</a> and, when <code>out_bytes</code> is not <code>NULL</code>, the required <code>dst_size</code>. Call them before allocating a caller-owned output buffer.</p>
 
       <h2 class="part" id="gpu">Reading on the GPU</h2>
-      <p>A GPU read plans the frames and the window on the CPU, then GeoZL writes the decoded samples into device memory. It needs a build with <code>RUMI_BUILD_GPU</code>, which drives CUDA on Linux and Metal on macOS. The device types follow DLPack.</p>
+      <p>A GPU read plans the frames and the window on the CPU, then GeoZL writes the decoded samples into device memory. It needs a build with <code>RUMI_BUILD_GPU</code>, which reads on NVIDIA and Intel GPUs on Linux and Windows, on AMD GPUs with ROCm on x86-64 Linux and on Apple GPUs. The device types follow DLPack.</p>
 <pre><code class="language-c">#define RUMI_DEVICE_CUDA 2
 #define RUMI_DEVICE_METAL 8
+#define RUMI_DEVICE_ROCM 10
+#define RUMI_DEVICE_ONEAPI 14
 #define RUMI_GPU_DECODE_AUTO 0
 #define RUMI_GPU_DECODE_CPU 1
 
@@ -479,20 +481,26 @@ typedef struct rumi_gpu rumi_gpu;</code></pre>
 void        rumi_gpu_destroy(rumi_gpu* gpu);</code></pre>
       <p>Creates a context on one device. A context is not safe for concurrent calls.</p>
       <table class="spec">
-        <tr><th>device_type</th><td><code>RUMI_DEVICE_CUDA</code> or <code>RUMI_DEVICE_METAL</code>.</td></tr>
+        <tr><th>device_type</th><td><code>RUMI_DEVICE_CUDA</code>, <code>RUMI_DEVICE_ROCM</code> or <code>RUMI_DEVICE_METAL</code>. An Intel GPU opens with <a href="#rumi_gpu_create_sycl"><code>rumi_gpu_create_sycl</code></a>.</td></tr>
         <tr><th>device</th><td>The device index.</td></tr>
         <tr><th>threads</th><td>Sets and pins the process-wide read thread count, up to 1024. 0 uses the current count.</td></tr>
         <tr><th>max_decoded_bytes</th><td>Bounds the decoded frame bytes staged per batch. It must be nonzero.</td></tr>
       </table>
       <p>Returns <code>RUMI_ERR_STATE</code> when <code>threads</code> differs from a count already pinned, and <code>RUMI_ERR_UNSUPPORTED</code> when the build has no GPU support, the device is unavailable or checksum verification is on.</p>
 
+      <h3 id="rumi_gpu_create_sycl">rumi_gpu_create_sycl</h3>
+<pre><code class="sig language-c">rumi_status rumi_gpu_create_sycl(const void* queue, size_t threads,
+                                 size_t max_decoded_bytes, rumi_gpu** out);</code></pre>
+      <p>Creates a context for <code>RUMI_DEVICE_ONEAPI</code>, an Intel GPU, from the address of a <code>sycl::queue</code> on it. PyTorch gives that address as <code>torch.xpu.current_stream().sycl_queue</code>. The queue has to outlive the context. <code>threads</code> and <code>max_decoded_bytes</code> follow <code>rumi_gpu_create</code>.</p>
+      <p>GeoZL decodes with Vulkan and shares the memory with SYCL, so there is no copy, and <code>RUMI_ERR_UNSUPPORTED</code> means that the driver cannot share it. Such a context reads with <code>rumi_read_gpu_dlpack</code> and <code>rumi_read_many_gpu_dlpack</code> only. Releasing a tensor waits for <code>queue</code> and for no other, so keep a tensor that another queue reads until that work has ended.</p>
+
       <h3 id="rumi_gpu_synchronize">rumi_gpu_synchronize</h3>
 <pre><code class="sig language-c">rumi_status rumi_gpu_synchronize(rumi_gpu* gpu);</code></pre>
-      <p>Waits for queued work and releases any target the context retains. Returns <code>RUMI_ERR_DECODE</code> when that work failed.</p>
+      <p>Waits for queued work and lets go of the <code>dst</code> of earlier reads. Returns <code>RUMI_ERR_DECODE</code> when that work failed.</p>
 
       <h3 id="rumi_gpu_current_device">rumi_gpu_current_device</h3>
 <pre><code class="sig language-c">rumi_status rumi_gpu_current_device(int device_type, int* out);</code></pre>
-      <p>Writes the device of the CUDA context current on the calling thread, as a framework's set-device call leaves it, or 0 when none is current. Metal reports 0.</p>
+      <p>Writes the device of the CUDA context current on the calling thread, as a framework's set-device call leaves it, or 0 when none is current. The other devices report 0.</p>
 
       <h3 id="rumi_read_gpu">rumi_read_gpu</h3>
 <pre><code class="sig language-c">rumi_status rumi_read_gpu(rumi_gpu* gpu, rumi_source* src,
@@ -505,11 +513,11 @@ void        rumi_gpu_destroy(rumi_gpu* gpu);</code></pre>
                           void* stream, int decode_backend);</code></pre>
       <p>The GPU form of <a href="#rumi_read"><code>rumi_read</code></a>, with the same selection.</p>
       <table class="spec">
-        <tr><th>dst, dst_size</th><td>The backend's native destination, a CUDA device pointer or a Metal <code>MTLBuffer</code> object, and its size in bytes.</td></tr>
-        <tr><th>stream</th><td>The native CUDA stream. <code>NULL</code> for Metal.</td></tr>
+        <tr><th>dst, dst_size</th><td>The backend's native destination, a CUDA or ROCm device pointer or a Metal <code>MTLBuffer</code> object, and its size in bytes. An Intel GPU has none.</td></tr>
+        <tr><th>stream</th><td>The native CUDA or HIP stream. <code>NULL</code> for Metal.</td></tr>
         <tr><th>decode_backend</th><td><code>RUMI_GPU_DECODE_AUTO</code> decodes supported complete frames on the GPU and the rest on the host. <code>RUMI_GPU_DECODE_CPU</code> decodes every frame on the host, then places the samples on <code>dst</code>. Either way <code>dst</code> stays on the GPU.</td></tr>
       </table>
-      <p>On CUDA the work may still be pending when the call returns. Consume <code>dst</code> on <code>stream</code>, or make another stream wait on an event recorded after the read, and keep <code>dst</code> alive until the consumer finishes. On Metal, finish earlier work that touches <code>dst</code> before the call. The call finishes its own Metal work before it returns and retains <code>dst</code> until <code>rumi_gpu_synchronize</code>, the next read or <code>rumi_gpu_destroy</code>.</p>
+      <p>On CUDA and ROCm the work may still be pending when the call returns. Consume <code>dst</code> on <code>stream</code>, or make another stream wait on an event recorded after the read, and keep <code>dst</code> alive until the consumer finishes. On Metal, finish earlier work that touches <code>dst</code> before the call. The call finishes its own Metal work before it returns and retains <code>dst</code> until <code>rumi_gpu_synchronize</code>, the next read or <code>rumi_gpu_destroy</code>.</p>
       <p>Boolean samples return <code>RUMI_ERR_UNSUPPORTED</code>.</p>
 
       <h3 id="rumi_read_many_gpu">rumi_read_many_gpu</h3>
@@ -556,7 +564,7 @@ void        rumi_gpu_destroy(rumi_gpu* gpu);</code></pre>
                                  int x_off, int x_size,
                                  const char* pattern, int decode_backend,
                                  DLManagedTensorVersioned** out);</code></pre>
-      <p>The DLPack form of <code>rumi_read_gpu</code>. It allocates the output on the context's device and returns a <code>kDLCUDA</code> or <code>kDLMetal</code> tensor. On CUDA the work is queued on a stream the context owns and may still be pending, so call <code>rumi_dlpack_wait</code> before using the tensor on another stream. Metal work has finished.</p>
+      <p>The DLPack form of <code>rumi_read_gpu</code>. It allocates the output on the context's device and returns a <code>kDLCUDA</code>, <code>kDLROCM</code>, <code>kDLOneAPI</code> or <code>kDLMetal</code> tensor. On CUDA the work is queued on a stream the context owns and may still be pending, so call <code>rumi_dlpack_wait</code> before using the tensor on another stream. On the other devices the work has finished.</p>
 
       <h3 id="rumi_read_many_gpu_dlpack">rumi_read_many_gpu_dlpack</h3>
 <pre><code class="sig language-c">rumi_status rumi_read_many_gpu_dlpack(rumi_gpu* gpu,
@@ -572,7 +580,7 @@ void        rumi_gpu_destroy(rumi_gpu* gpu);</code></pre>
 
       <h3 id="rumi_dlpack_wait">rumi_dlpack_wait</h3>
 <pre><code class="sig language-c">rumi_status rumi_dlpack_wait(DLManagedTensorVersioned* t, void* stream);</code></pre>
-      <p>Hands a GPU tensor to the CUDA stream that will use it, as DLPack's <code>__dlpack__(stream=...)</code> does. The stream waits on the device for the read, and the tensor's memory returns to rumi's pool in stream order when it is released, so keep the stream alive until then. <code>NULL</code> waits on the host now and for the whole device at release. Call it once, before the first use. CPU and Metal tensors are ready and need no call.</p>
+      <p>Hands a GPU tensor to the CUDA stream that will use it, as DLPack's <code>__dlpack__(stream=...)</code> does. The stream waits on the device for the read, and the tensor's memory returns to rumi's pool in stream order when it is released, so keep the stream alive until then. <code>NULL</code> waits on the host now and for the whole device at release. Call it once, before the first use. Other tensors are ready and need no call.</p>
 
       <h3 id="rumi_dlpack_free">rumi_dlpack_free</h3>
 <pre><code class="sig language-c">void rumi_dlpack_free(DLManagedTensorVersioned* t);</code></pre>
@@ -790,6 +798,7 @@ if (rumi_write("scene.rumi", &amp;desc, frames, sizes, n,
         <li><a href="#gpu">Reading on the GPU</a></li>
         <li><a href="#rumi_gpu_available">rumi_gpu_available</a></li>
         <li><a href="#rumi_gpu_create">rumi_gpu_create, rumi_gpu_destroy</a></li>
+        <li><a href="#rumi_gpu_create_sycl">rumi_gpu_create_sycl</a></li>
         <li><a href="#rumi_gpu_synchronize">rumi_gpu_synchronize</a></li>
         <li><a href="#rumi_gpu_current_device">rumi_gpu_current_device</a></li>
         <li><a href="#rumi_read_gpu">rumi_read_gpu</a></li>

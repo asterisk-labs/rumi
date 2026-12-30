@@ -36,10 +36,10 @@ needs.
   concurrently, ideal for training data loaders.
 - **Multithreaded decoding** that overlaps with downloads, set with
   `rumi.set_num_threads`.
-- **Direct GPU reads** through CUDA on Linux and Metal on macOS, handed to
-  PyTorch, JAX, CuPy or any other DLPack consumer. Rumi resolves the header and
-  requested window on the CPU, then GeoZL writes the decoded samples into
-  device memory that Rumi allocates.
+- **Direct GPU reads** into a PyTorch tensor on NVIDIA, AMD, Intel and Apple GPUs. On
+  NVIDIA they also reach JAX, CuPy and any other DLPack consumer. Rumi resolves the
+  header and requested window on the CPU, then GeoZL writes the decoded samples into
+  device memory.
 - **Zero-copy arrays** for NumPy, PyTorch, JAX and TensorFlow, shared through DLPack,
   with 21 dtypes including bfloat16, float8 and complex.
 - **Reads from anywhere** through [Karu](https://github.com/asterisk-labs/karu), whether
@@ -61,12 +61,13 @@ needs.
 
 | Platform | Python package | GPU decode |
 |----------|----------------|------------|
-| Linux x86-64 | wheel on PyPI | NVIDIA, through CUDA |
-| Linux arm64 | wheel on PyPI | NVIDIA, through CUDA, untested |
-| macOS arm64 | wheel on PyPI | Apple GPUs, through Metal |
-| Windows x86-64 | wheel on PyPI | none, CPU decode only |
+| Linux x86-64 | wheel on PyPI | NVIDIA, AMD with ROCm, and Intel |
+| Linux arm64 | wheel on PyPI | NVIDIA (untested) |
+| macOS arm64 | wheel on PyPI | Apple |
+| Windows x86-64 | wheel on PyPI | NVIDIA, and Intel (untested) |
 
-The wheels support Python 3.11 to 3.15 and also work without a GPU. The format may
+The [Python README](bindings/python/README.md#reading-into-a-gpu) says how to name each
+GPU. The wheels support Python 3.11 to 3.15 and also work without a GPU. The format may
 change before 1.0. See the [guide](https://asterisk.coop/rumi/), the
 [specification](SPEC.md), [compatibility](COMPATIBILITY.md) and the
 [changelog](CHANGELOG.md).

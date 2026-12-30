@@ -633,7 +633,12 @@ batch = Rumi.read_many(
 
       <h2 class="part" id="frameworks">Frameworks and devices</h2>
       <p>This section is Python only. R and Julia return their own arrays, in host memory.</p>
-      <p>Choose the destination in the read call. Results pass through DLPack with no NumPy copy in between. A <code>device</code> such as <code>"cuda:0"</code> or <code>"mps"</code> decodes straight into CUDA or Metal memory, for any framework but NumPy.</p>
+      <p>Choose the destination in the read call. Results pass through DLPack with no NumPy copy in between. A <code>device</code> reads into the memory of a GPU. PyTorch takes all of them, JAX and other DLPack frameworks only NVIDIA, and NumPy none. The names are PyTorch's own, and without <code>:N</code> it is the current device.</p>
+      <table class="spec">
+        <tr><th><code>"cuda:N"</code></th><td>NVIDIA on Linux and Windows, or AMD on Linux with PyTorch for AMD</td></tr>
+        <tr><th><code>"xpu:N"</code></th><td>Intel on Linux and Windows, always with PyTorch</td></tr>
+        <tr><th><code>"mps"</code></th><td>Apple</td></tr>
+      </table>
 <pre data-run="skip"><code class="language-python">numpy_chip = rumi.read("cube.rumi", cube_header)
 torch_chip = rumi.read(
     "cube.rumi", cube_header, framework="torch"
@@ -655,6 +660,10 @@ jax_cuda_chip = rumi.read(
     "cube.rumi", cube_header,
     framework="jax", device="cuda:0"
 )
+xpu_chip = rumi.read(
+    "cube.rumi", cube_header,
+    framework="torch", device="xpu"
+)
 mps_chip = rumi.read(
     "cube.rumi", cube_header,
     framework="torch", device="mps"
@@ -668,7 +677,7 @@ mps_chip = rumi.read(
         <tr><th><code>"dlpack"</code></th><td>a <code>RumiArray</code>, a DLPack producer that exports once</td></tr>
       </table>
       <p>Every Rumi dtype maps exactly to a CPU dtype that PyTorch accepts. NumPy, JAX and TensorFlow accept exact subsets. Rumi checks the dtype before it reads a frame, and it never casts or returns a byte view.</p>
-      <p>CUDA reads run on a stream Rumi owns. Importing the result makes the framework's current stream wait for the read on the device, without blocking the host. When the array is released, its memory returns to Rumi in that stream's order. Metal reads finish before they return.</p>
+      <p>NVIDIA reads run on a stream Rumi owns. Importing the result makes the framework's current stream wait for the read on the device, without blocking the host. When the array is released, its memory returns to Rumi in that stream's order. AMD, Intel and Apple reads finish before they return.</p>
 
       <h2 class="part" id="metadata">Metadata and headers</h2>
       <p>A Rumi file describes itself. If the external header is missing, <a href="api-python.html#info"><code>info</code></a> rebuilds the canonical header, and it also returns the band texts, time and georeferencing stored in the file.</p>

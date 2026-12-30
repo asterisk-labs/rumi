@@ -27,8 +27,9 @@ pip install rumi-eo
 - Python 3.11 to 3.15; runtime dependencies `numpy>=2` and `cffi>=1.17`. GeoZL is
   inside `librumi` and reached as `rumi.geozl`, so the `geozl` package is not needed.
   The import name is `rumi`, the distribution is `rumi-eo`.
-- Wheels exist for Linux x86-64 and arm64, macOS arm64 and Windows x86-64. GPU decode needs
-  Linux with CUDA or macOS with Metal.
+- Wheels exist for Linux x86-64 and arm64, macOS arm64 and Windows x86-64. GPU reads work
+  on NVIDIA and Intel with Linux and Windows, on AMD with Linux x86-64 and on Apple with
+  macOS. Intel with Windows and NVIDIA with Linux arm64 are untested.
 - The binding loads `librumi` from `RUMI_LIB`, or the copy bundled under `rumi/_lib/`.
   Import fails when neither exists or when the native C interface
   does not match the binding. The pre-1.0 API version remains 1.
@@ -184,7 +185,7 @@ rumi.read(source, header, *, time=None, bands=None, window=None, pattern=None,
 | `window` | `None` (whole image) or four integers `(row, column, height, width)` as a tuple, list or 1-D array, never a `str` |
 | `pattern` | output axes over `n t b y x` (`patterns.md`); `None` gives `b y x`, or `t b y x` for a Cube |
 | `framework` | `"numpy"` (default), `"torch"`, `"jax"`, `"tensorflow"`, or `"dlpack"` for a `RumiArray` |
-| `device` | `None` for CPU, `"cuda"` (the thread's current CUDA device) or `"cuda:N"` on Linux, or `"mps"` on macOS; any framework but `"numpy"` |
+| `device` | `None` for CPU, or a GPU by its PyTorch name. `"cuda:N"` is NVIDIA, or AMD once PyTorch for AMD is loaded; `"xpu:N"` is Intel and needs PyTorch; `"mps"` is Apple. `"cuda"` and `"xpu"` alone follow the current device. Any framework but `"numpy"` |
 | `decode_backend` | `"auto"` (default) decodes supported single-chunk frames on the GPU and the rest on the CPU; `"cpu"` decodes every selected frame on the CPU, then places its samples on the GPU |
 
 ```python
@@ -218,13 +219,14 @@ and `pattern` apply to every item, and a custom pattern must contain `n` when th
 more than one item. Sources may repeat and may mix paths, URIs and bytes. See
 `reading.md` for the compatibility rules and a DataLoader recipe.
 
-`device="cuda:N"` or `device="mps"` keeps the batch on that GPU for any framework but
-NumPy; no decoded copy returns through CPU memory. Rumi allocates the device memory and
-hands it over through DLPack. CUDA reads run on a stream Rumi owns, and the import makes
-the framework's current stream wait for the read on the device. The memory returns to
-Rumi's pool in that stream's order when the array is released, so keep the stream alive
-until then. `__dlpack__(stream=None)` or `-1` waits on the host instead. Metal finishes
-its write before returning.
+`device` keeps the batch on that GPU, for PyTorch on every card and for JAX, CuPy and other
+DLPack frameworks on NVIDIA; no decoded copy returns through CPU memory. NVIDIA reads run
+on a stream Rumi owns, and the import makes the framework's current stream wait for the
+read on the device. The memory returns to Rumi's pool in that stream's order when the array
+is released, so keep the stream alive until then. `__dlpack__(stream=None)` or `-1` waits
+on the host instead. AMD, Intel and Apple reads finish before returning. Releasing an Intel
+tensor waits only for the `torch.xpu` stream that was current at the read, so wait for any
+other stream that uses it first.
 
 ## 7. `info` and `Metadata`
 

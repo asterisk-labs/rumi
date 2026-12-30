@@ -142,14 +142,14 @@ assert chip.shape == (2, 128, 128)</code></pre>
       <p>The full buffer is wrapped as a <a href="https://dmlc.github.io/dlpack/latest/" rel="noopener noreferrer">DLPack</a> tensor. PyTorch, NumPy, JAX and TensorFlow take it over without a copy. <code>framework="dlpack"</code> returns a <a href="api-python.html#rumiarray"><code>RumiArray</code></a> instead, which any DLPack consumer can import once.</p>
 
       <h2 class="part" id="gpu">On a GPU</h2>
-      <p>Pass <code>device="cuda:0"</code> or <code>device="mps"</code> and the plan stays the same. The fetch and the decode change.</p>
+      <p>Pass <code>device="cuda:0"</code>, <code>device="xpu:0"</code> or <code>device="mps"</code> and the plan stays the same. The fetch and the decode change.</p>
       <figure class="diagram wide">
         <img src="assets/svg/how-rumi-reads/cpu-gpu.svg" alt="Both paths share one plan. On the CPU, Rumi workers decode into host memory. On a GPU, ranges are staged in host memory in groups of at most 256 MiB, frames whose chain ends in Pfor, Lanes or Wavelet expand on the GPU, other frames decode on the CPU and are copied up, and everything lands in one tensor in GPU memory." loading="lazy">
         <figcaption>Only frames whose chain ends in <code>Pfor()</code>, <code>Lanes()</code> or <code>Wavelet()</code> expand on the GPU. The rest still end up there.</figcaption>
       </figure>
       <p>The output tensor lives on the GPU. Ranges from a path or a URI go through Karu into host staging that Rumi keeps between reads, in groups of at most 256 MiB of decoded samples. GeoZL then routes each frame on its own. If a GPU can decode its chain, such as <code>Planar(), openzl.Zigzag(), Pfor()</code> on <code>uint16</code> samples, the frame expands there and writes its crop into the tensor. Any other frame decodes on the CPU and is copied up. <code>decode_backend="cpu"</code> sends every frame the CPU way. <a href="https://asterisk.coop/geozl/api-gpu.html#routing" rel="noopener noreferrer">What runs on the GPU</a>, in the GeoZL docs, lists the exact chains.</p>
       <p>GPU frames are still parsed on the CPU first. Rumi gives GeoZL the same thread count as its worker pool, so <code>rumi.set_num_threads()</code> sets it, and it is one by default.</p>
-      <p>On CUDA the read runs on a stream Rumi owns. When a framework imports the tensor, its stream waits for the read, so the tensor is ready to use. On Metal the read finishes before the call returns.</p>
+      <p>On NVIDIA the read runs on a stream Rumi owns. When a framework imports the tensor, its stream waits for the read, so the tensor is ready to use. On AMD, Intel and Apple the read finishes before the call returns.</p>
       <p>A GPU read fails in three cases. NumPy holds only CPU arrays. Boolean samples have no GPU path yet. And Rumi refuses GPU reads while <code>RUMI_VERIFY</code> is on, because it does not ask GeoZL to verify checksums.</p>
 
       <h2 class="part" id="many">Many windows in one plan</h2>

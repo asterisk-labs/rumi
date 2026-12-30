@@ -200,23 +200,27 @@ loader = torch.utils.data.DataLoader(Windows(paths, headers, windows), batch_siz
 | `framework` | Result |
 | --- | --- |
 | `"numpy"` (default) | `numpy.ndarray` |
-| `"torch"` | `torch.Tensor` on CPU by default, CUDA with `device="cuda:N"`, or Metal with `device="mps"` |
-| `"jax"` | JAX array on the CPU, or CUDA with `device="cuda:N"` |
+| `"torch"` | `torch.Tensor` on CPU by default, on NVIDIA or AMD with `device="cuda:N"`, on Intel with `device="xpu:N"`, or on Apple with `device="mps"` |
+| `"jax"` | JAX array on the CPU, or on NVIDIA with `device="cuda:N"` |
 | `"tensorflow"` | TensorFlow tensor on the CPU |
 | `"dlpack"` | `RumiArray`, exported later with a framework method or `__dlpack__` |
 
-- CPU results move to the framework through DLPack without a copy. On CUDA and Metal,
+- CPU results move to the framework through DLPack without a copy. On a GPU,
   one- and two-byte `Pfor()` frames, one-, two- and four-byte `Lanes()` frames and uint16
   `Wavelet` frames decode on the device. Other frames use CPU staging before the result is
   placed in device memory Rumi allocates. A `RumiArray` exports once; a second export
   raises `RuntimeError: this RumiArray was already exported`. `framework="dlpack"` with a
-  device returns the GPU `RumiArray` for `cupy.from_dlpack` or any other DLPack consumer.
-- CUDA reads run on a stream Rumi owns. Exporting with `__dlpack__(stream=s)`, as every
+  device returns the GPU `RumiArray`, on NVIDIA for `cupy.from_dlpack` or any other DLPack
+  consumer.
+- NVIDIA reads run on a stream Rumi owns. Exporting with `__dlpack__(stream=s)`, as every
   framework's `from_dlpack` does, makes `s` wait for the read on the device, and the
   memory returns to Rumi's pool in `s`'s order when the array is released. Keep `s`
   alive until then. A stream of `None` or `-1` waits on the host. Using the array on
   another stream later needs the usual event between the two streams.
-- Metal completes its own command buffer before returning.
+- AMD, Intel and Apple reads finish before returning. PyTorch for AMD calls its devices
+  `cuda` too, and Rumi follows it once `torch` is loaded. Without PyTorch, `cuda` is NVIDIA.
+- An Intel read goes into memory that the current `torch.xpu` stream can use, so it needs
+  PyTorch. Releasing the tensor waits for that stream only.
 - Every registered dtype is an exact PyTorch CPU DLPack dtype. NumPy, JAX and
   TensorFlow accept exact subsets; incompatible dtypes fail before the source is opened.
   JAX 64-bit dtypes require `jax_enable_x64`.

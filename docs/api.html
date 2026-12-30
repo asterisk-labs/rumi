@@ -124,7 +124,7 @@ header = Rumi.write("scene.rumi", frames; bands = ["B2", "B3", "B4", "B8"],
 chip = Rumi.read("scene.rumi", header; bands = [3, 4], window = (1, 1, 256, 256))</code></pre>
 </div>
       <p><code>frames</code> cuts the image into tiles, a GeoZL <a href="guide.html">chain of codecs</a> compresses each one, and <code>write</code> stores the payloads as they are. <code>write</code> also returns the <b>external header</b>, a few dozen bytes that a reader needs before it opens the file. Keep it beside the path, in a catalog or a dataset index.</p>
-      <p>The same read can land on a GPU. With <code>framework="torch"</code> and <code>device="cuda:0"</code>, or <code>device="mps"</code> on a Mac, GeoZL decodes on the device the frames of a chain like this one, and writes the samples straight into the tensor. Other frames decode on the CPU and are copied over.</p>
+      <p>The same read can land on a GPU. With <code>framework="torch"</code> and <code>device="cuda:0"</code>, <code>device="xpu"</code> on an Intel GPU or <code>device="mps"</code> on a Mac, GeoZL decodes on the device the frames of a chain like this one, and writes the samples straight into the tensor. Other frames decode on the CPU and are copied over.</p>
 
       <h2 class="part" id="languages">Languages</h2>
       <table class="spec">
