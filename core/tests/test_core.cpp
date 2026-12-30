@@ -2315,6 +2315,14 @@ std::vector<unsigned char> foreign_frame(ZL_IDType ctid,
     return frame;
 }
 
+// g++ warns about the fields that a designated initializer leaves out.
+rumi_geozl_codec codec(int kind)
+{
+    rumi_geozl_codec out{};
+    out.kind = kind;
+    return out;
+}
+
 void test_geozl_c_api()
 {
     std::vector<std::uint16_t> tile(16 * 16);
@@ -2323,9 +2331,10 @@ void test_geozl_c_api()
     }
     const std::size_t bytes = tile.size() * sizeof(std::uint16_t);
     const std::size_t shape[2] = {16, 16};
-    const rumi_geozl_codec planar{.kind = RUMI_GEOZL_PLANAR, .axis = -2};
-    const rumi_geozl_codec zigzag{.kind = RUMI_OPENZL_ZIGZAG};
-    const rumi_geozl_codec zstd{.kind = RUMI_OPENZL_ZSTD};
+    rumi_geozl_codec planar = codec(RUMI_GEOZL_PLANAR);
+    planar.axis = -2;
+    const rumi_geozl_codec zigzag = codec(RUMI_OPENZL_ZIGZAG);
+    const rumi_geozl_codec zstd = codec(RUMI_OPENZL_ZSTD);
     using Chain = std::vector<rumi_geozl_codec>;
     auto frame_of = [&](const Chain& chain) {
         unsigned char* frame = nullptr;
@@ -2425,7 +2434,8 @@ void test_geozl_c_api()
     }
 
     CASE("a quantizer stays within its error")
-    const rumi_geozl_codec linear{.kind = RUMI_GEOZL_QUANT_LINEAR, .error = 3};
+    rumi_geozl_codec linear = codec(RUMI_GEOZL_QUANT_LINEAR);
+    linear.error = 3;
     const std::vector<unsigned char> lossy = frame_of({linear, planar, zigzag, zstd});
     OK(!lossy.empty() && lossy != frame);
     const unsigned char* one_lossy[1] = {lossy.data()};
@@ -2483,7 +2493,7 @@ void test_geozl_c_api()
     CASE("the core refuses a tile that the chain cannot take")
     const std::size_t flat[1] = {256};
     const std::size_t wraps[3] = {std::size_t{1} << 33, std::size_t{1} << 33, 2};
-    const rumi_geozl_codec nodata{.kind = RUMI_GEOZL_NODATA};
+    const rumi_geozl_codec nodata = codec(RUMI_GEOZL_NODATA);
     struct Refusal {
         Chain              chain;
         rumi_dtype         dtype;
