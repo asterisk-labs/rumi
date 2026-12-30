@@ -88,7 +88,7 @@ jobs:
           path: npm-dist/*.tgz
           if-no-files-found: error
 
-  # Linux targets manylinux_2_28. GPU decode ships on Linux and macOS only.
+  # Linux targets manylinux_2_28.
   build-lib-linux:
     name: librumi (linux-${{ matrix.arch }})
     needs: validate
@@ -282,8 +282,14 @@ jobs:
           python -m pip install -q pytest
           python -m pip install -q --index-url https://download.pytorch.org/whl/cpu 'torch==2.11.*'
           python - <<'PY'
+          import platform
+
           from rumi._ffi import lib
           assert lib.rumi_gpu_available(lib.RUMI_DEVICE_CUDA)
+          assert lib.rumi_gpu_available(lib.RUMI_DEVICE_ONEAPI)
+          # AMD ships ROCm for x86-64 only.
+          assert (platform.machine() != "x86_64"
+                  or lib.rumi_gpu_available(lib.RUMI_DEVICE_ROCM))
           PY
           python bindings/python/tests/smoke.py
           python -m pytest bindings/python/tests -q
@@ -478,6 +484,11 @@ jobs:
           python -m pip install wheelhouse/*.whl
           python -m pip install -q pytest
           python -m pip install -q --index-url https://download.pytorch.org/whl/cpu 'torch==2.11.*'
+          python - <<'PY'
+          from rumi._ffi import lib
+          assert lib.rumi_gpu_available(lib.RUMI_DEVICE_CUDA)
+          assert lib.rumi_gpu_available(lib.RUMI_DEVICE_ONEAPI)
+          PY
           python bindings/python/tests/smoke.py
           python -m pytest bindings/python/tests -q
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
