@@ -3,6 +3,7 @@ import subprocess
 import sys
 import threading
 from concurrent.futures import ThreadPoolExecutor
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -18,29 +19,42 @@ LANES = geozl.chain(geozl.Planar(), geozl.openzl.Zigzag(), geozl.Lanes())
 
 _CUDA = lib.RUMI_DEVICE_CUDA
 _METAL = lib.RUMI_DEVICE_METAL
-_CUDA_AVAILABLE = torch.cuda.is_available() and bool(lib.rumi_gpu_available(_CUDA))
+_ROCM = lib.RUMI_DEVICE_ROCM
+_ONEAPI = lib.RUMI_DEVICE_ONEAPI
+_AMD = torch.version.hip is not None
+_CUDA_AVAILABLE = (torch.cuda.is_available() and not _AMD
+                   and bool(lib.rumi_gpu_available(_CUDA)))
+_ROCM_AVAILABLE = (torch.cuda.is_available() and _AMD
+                   and bool(lib.rumi_gpu_available(_ROCM)))
 _MPS_AVAILABLE = (torch.backends.mps.is_available()
                   and bool(lib.rumi_gpu_available(_METAL)))
+_XPU_AVAILABLE = (torch.xpu.is_available()
+                  and bool(lib.rumi_gpu_available(_ONEAPI)))
 _METAL_VALIDATION = os.environ.get("MTL_DEBUG_LAYER") == "1"
+_NO_CUDA = pytest.mark.skipif(
+    not _CUDA_AVAILABLE, reason="CUDA is not available")
+_NO_ROCM = pytest.mark.skipif(
+    not _ROCM_AVAILABLE, reason="ROCm is not available")
+_NO_MPS = pytest.mark.skipif(
+    not _MPS_AVAILABLE, reason="Metal is not available")
+_NO_XPU = pytest.mark.skipif(
+    not _XPU_AVAILABLE, reason="no Intel GPU is available")
 _DEVICES = [
-    pytest.param(
-        _CUDA, "cuda:0", "cuda",
-        marks=pytest.mark.skipif(
-            not _CUDA_AVAILABLE, reason="CUDA is not available")),
-    pytest.param(
-        _METAL, "mps", "mps",
-        marks=pytest.mark.skipif(
-            not _MPS_AVAILABLE, reason="Metal is not available")),
+    pytest.param(_CUDA, "cuda:0", "cuda", marks=_NO_CUDA, id="cuda"),
+    pytest.param(_ROCM, "cuda:0", "cuda", marks=_NO_ROCM, id="rocm"),
+    pytest.param(_METAL, "mps", "mps", marks=_NO_MPS, id="mps"),
+    pytest.param(_ONEAPI, "xpu:0", "xpu", marks=_NO_XPU, id="xpu"),
 ]
 _TORCH_DEVICES = [
-    pytest.param(
-        "cuda:0", "cuda",
-        marks=pytest.mark.skipif(
-            not _CUDA_AVAILABLE, reason="CUDA is not available")),
-    pytest.param(
-        "mps", "mps",
-        marks=pytest.mark.skipif(
-            not _MPS_AVAILABLE, reason="Metal is not available")),
+    pytest.param("cuda:0", "cuda", marks=_NO_CUDA, id="cuda"),
+    pytest.param("cuda:0", "cuda", marks=_NO_ROCM, id="rocm"),
+    pytest.param("mps", "mps", marks=_NO_MPS, id="mps"),
+    pytest.param("xpu", "xpu", marks=_NO_XPU, id="xpu"),
+]
+_STREAM_DEVICES = [
+    pytest.param("cuda:0", torch.cuda, marks=_NO_CUDA, id="cuda"),
+    pytest.param("cuda:0", torch.cuda, marks=_NO_ROCM, id="rocm"),
+    pytest.param("xpu", torch.xpu, marks=_NO_XPU, id="xpu"),
 ]
 
 
@@ -89,7 +103,7 @@ def test_mps_rejects_a_nonzero_device(scenes):
         rumi.read(path, header, framework="torch", device="mps:1")
 
 
-@pytest.mark.skipif(not _MPS_AVAILABLE, reason="Metal is not available")
+@_NO_MPS
 @pytest.mark.skipif(
     _METAL_VALIDATION, reason="PyTorch max_pool2d fails under Metal validation")
 def test_mps_read_waits_for_pending_torch_work(mps_scene):
@@ -102,7 +116,7 @@ def test_mps_read_waits_for_pending_torch_work(mps_scene):
         assert np.array_equal(result.cpu().numpy(), expected)
 
 
-@pytest.mark.skipif(not _MPS_AVAILABLE, reason="Metal is not available")
+@_NO_MPS
 @pytest.mark.skipif(
     _METAL_VALIDATION, reason="PyTorch max_pool2d fails under Metal validation")
 def test_mps_read_many_waits_for_pending_torch_work(mps_scene):
@@ -117,7 +131,7 @@ def test_mps_read_many_waits_for_pending_torch_work(mps_scene):
         assert np.array_equal(result.cpu().numpy(), expected)
 
 
-@pytest.mark.skipif(not _MPS_AVAILABLE, reason="Metal is not available")
+@_NO_MPS
 def test_mps_read_is_safe_while_another_thread_uses_torch(mps_scene):
     path, header, _ = mps_scene
     header_path = path.with_suffix(".header")
@@ -157,6 +171,44 @@ finally:
         [sys.executable, "-c", src, str(path), str(header_path)],
         capture_output=True, text=True, timeout=30, env=env)
     assert done.returncode == 0, done.stderr
+
+
+def test_cuda_means_rocm_in_pytorch_for_amd(monkeypatch):
+    monkeypatch.setitem(sys.modules, "torch", SimpleNamespace(
+        version=SimpleNamespace(hip="7.2"),
+        cuda=SimpleNamespace(current_device=lambda: 1)))
+    assert _gpu._device("cuda") == (_ROCM, 1)
+    assert _gpu._device("cuda:0") == (_ROCM, 0)
+
+
+def test_xpu_reads_for_the_current_queue(monkeypatch):
+    def current_stream(device):
+        return SimpleNamespace(sycl_queue=(device or 0) + 100)
+
+    monkeypatch.setitem(sys.modules, "torch", SimpleNamespace(
+        xpu=SimpleNamespace(current_stream=current_stream)))
+    assert _gpu._device("xpu") == (_ONEAPI, 100)
+    assert _gpu._device("xpu:1") == (_ONEAPI, 101)
+
+    queues = []
+    monkeypatch.setattr(_gpu, "lib", SimpleNamespace(
+        rumi_gpu_create_sycl=lambda queue, *rest: queues.append(queue)))
+    _gpu._create(_ONEAPI, 101, 1, 1, None)
+    assert queues == [ffi.cast("void*", 101)]
+
+
+def test_an_intel_context_needs_a_queue():
+    out = ffi.new("rumi_gpu**")
+    assert lib.rumi_gpu_create_sycl(ffi.NULL, 1, 1, out) != 0
+    assert lib.rumi_gpu_create(_ONEAPI, 0, 1, 1, out) != 0
+    assert out[0] == ffi.NULL
+
+
+@pytest.mark.parametrize("device", ["cuda:x", "xpu:-1", "vulkan", "rocm"])
+def test_unknown_devices_are_refused(scenes, device):
+    path, header, _ = scenes[0]
+    with pytest.raises(ValueError, match="device"):
+        rumi.read(path, header, framework="torch", device=device)
 
 
 def test_gpu_shutdown_waits_for_an_active_context(monkeypatch):
@@ -237,21 +289,20 @@ def test_waiting_for_one_context_does_not_lock_the_context_table(monkeypatch):
 def test_gpu_context_uses_and_pins_the_read_thread_count(
         scenes, device_type, device, torch_type):
     configured = rumi.get_num_threads()
+    place = _gpu._device(device)
+    assert place[0] == device_type
     handle = ffi.new("rumi_gpu**")
-    rc = lib.rumi_gpu_create(
-        device_type, 0, 0, 64 * 1024 * 1024, handle)
+    rc = _gpu._create(*place, 0, 64 * 1024 * 1024, handle)
     assert rc == lib.RUMI_OK
     assert handle[0] != ffi.NULL
     lib.rumi_gpu_destroy(handle[0])
 
     handle[0] = ffi.NULL
-    assert lib.rumi_gpu_create(
-        device_type, 0, 1025, 1, handle) == lib.RUMI_ERR_INVALID
+    assert _gpu._create(*place, 1025, 1, handle) == lib.RUMI_ERR_INVALID
     assert handle[0] == ffi.NULL
 
     other = 2 if configured == 1 else 1
-    assert lib.rumi_gpu_create(
-        device_type, 0, other, 1, handle) == lib.RUMI_ERR_STATE
+    assert _gpu._create(*place, other, 1, handle) == lib.RUMI_ERR_STATE
     assert handle[0] == ffi.NULL
 
     path, header, _ = scenes[0]
@@ -329,26 +380,62 @@ def test_cpu_decode_backend_places_partial_read_on_gpu(
     assert np.array_equal(result.cpu().numpy(), data[[3, 1], 7:70, 11:86])
 
 
-@pytest.mark.skipif(not _CUDA_AVAILABLE, reason="CUDA is not available")
+@pytest.mark.parametrize(("device", "api"), _STREAM_DEVICES)
 @pytest.mark.parametrize("decode_backend", ["auto", "cpu"])
-def test_chunky_layout_and_nondefault_stream(scenes, decode_backend):
+def test_chunky_layout_and_nondefault_stream(
+        scenes, decode_backend, device, api):
     path, header, data = scenes[0]
-    stream = torch.cuda.Stream()
-    with torch.cuda.stream(stream):
+    stream = api.Stream()
+    with api.stream(stream):
         result = rumi.read(
-            path, header, framework="torch", device="cuda:0",
+            path, header, framework="torch", device=device,
             pattern="y x b", window=(0, 0, 64, 64),
             decode_backend=decode_backend)
     stream.synchronize()
 
     expected = torch.from_numpy(
-        np.moveaxis(data[:, :64, :64], 0, -1).copy()).cuda()
+        np.moveaxis(data[:, :64, :64], 0, -1).copy()).to(device)
     assert torch.equal(result, expected)
 
 
-@pytest.mark.skipif(not _CUDA_AVAILABLE, reason="CUDA is not available")
+@pytest.mark.parametrize(("device", "torch_type"), _TORCH_DEVICES)
+def test_a_dropped_tensor_stays_until_queued_work_has_read_it(
+        scenes, device, torch_type):
+    first = rumi.read(scenes[0][0], scenes[0][1], framework="torch",
+                      device=device)
+    # Linux cancels work that keeps an Intel GPU busy for 20 s.
+    side = 1024 if torch_type == "xpu" else 2048
+    busy = torch.rand((side, side), device=device)
+    for _ in range(10):
+        busy = busy @ busy / 1024
+    observed = first.clone()
+    del first
+    for path, header, _ in scenes[1:] * 4:
+        rumi.read(path, header, framework="torch", device=device)
+
+    assert np.array_equal(observed.cpu().numpy(), scenes[0][2])
+
+
+@_NO_ROCM
+def test_rocm_memory_is_used_again_once_its_tensor_is_gone(scenes):
+    path, header, data = scenes[0]
+
+    def read():
+        return rumi.read(path, header, framework="torch", device="cuda:0")
+
+    first, second = read(), read()
+    address = first.data_ptr()
+    assert second.data_ptr() != address
+    del first
+    third = read()
+    assert third.data_ptr() == address
+    assert np.array_equal(third.cpu().numpy(), data)
+
+
+@pytest.mark.parametrize(("device", "torch_type"), _TORCH_DEVICES)
 @pytest.mark.parametrize("decode_backend", ["auto", "cpu"])
-def test_failed_read_leaves_the_decoder_usable(tmp_path, decode_backend):
+def test_failed_read_leaves_the_decoder_usable(
+        tmp_path, decode_backend, device, torch_type):
     rng = np.random.default_rng(7)
     images, paths, headers = [], [], []
     for i in range(8):
@@ -371,14 +458,14 @@ def test_failed_read_leaves_the_decoder_usable(tmp_path, decode_backend):
 
     with pytest.raises((OSError, ValueError, RuntimeError)):
         rumi.read_many([*paths, broken], [*headers, headers[0]],
-                       framework="torch", device="cuda:0",
+                       framework="torch", device=device,
                        decode_backend=decode_backend)
-    result = rumi.read_many(paths, headers, framework="torch", device="cuda:0",
+    result = rumi.read_many(paths, headers, framework="torch", device=device,
                             decode_backend=decode_backend)
     assert np.array_equal(result.cpu().numpy(), np.stack(images))
 
 
-@pytest.mark.skipif(not _CUDA_AVAILABLE, reason="CUDA is not available")
+@_NO_CUDA
 def test_cuda_result_can_move_between_streams_with_an_event(scenes):
     path, header, data = scenes[0]
     producer = torch.cuda.Stream(device=0)
@@ -400,7 +487,7 @@ def test_cuda_result_can_move_between_streams_with_an_event(scenes):
     assert np.array_equal(observed.cpu().numpy(), expected)
 
 
-@pytest.mark.skipif(not _CUDA_AVAILABLE, reason="CUDA is not available")
+@_NO_CUDA
 def test_cuda_memory_returns_in_the_consumer_stream_order(scenes):
     stream = torch.cuda.Stream(device=0)
     with torch.cuda.stream(stream):
@@ -418,7 +505,7 @@ def test_cuda_memory_returns_in_the_consumer_stream_order(scenes):
     assert np.array_equal(observed.cpu().numpy(), scenes[0][2])
 
 
-@pytest.mark.skipif(not _CUDA_AVAILABLE, reason="CUDA is not available")
+@_NO_CUDA
 @pytest.mark.parametrize("stream", [None, -1])
 def test_cuda_export_without_a_stream_waits_on_the_host(scenes, stream):
     path, header, data = scenes[0]
@@ -427,7 +514,7 @@ def test_cuda_export_without_a_stream_waits_on_the_host(scenes, stream):
     assert np.array_equal(result.cpu().numpy(), data)
 
 
-@pytest.mark.skipif(not _CUDA_AVAILABLE, reason="CUDA is not available")
+@_NO_CUDA
 def test_cuda_array_dropped_before_export_is_released(scenes):
     path, header, data = scenes[0]
     for _ in range(3):
@@ -436,7 +523,7 @@ def test_cuda_array_dropped_before_export_is_released(scenes):
     assert np.array_equal(result.cpu().numpy(), data)
 
 
-@pytest.mark.skipif(not _CUDA_AVAILABLE, reason="CUDA is not available")
+@_NO_CUDA
 @pytest.mark.parametrize("framework", ["cupy", "jax"])
 def test_cuda_array_imports_into_other_frameworks(scenes, framework):
     path, header, data = scenes[0]
@@ -531,7 +618,7 @@ def test_cpu_decode_backend_places_batch_on_gpu(
     assert np.array_equal(result.cpu().numpy(), expected)
 
 
-@pytest.mark.skipif(not _MPS_AVAILABLE, reason="Metal is not available")
+@_NO_MPS
 @pytest.mark.skipif(
     not hasattr(torch.mps, "Stream"), reason="MPS streams are not available")
 @pytest.mark.parametrize("decode_backend", ["auto", "cpu"])

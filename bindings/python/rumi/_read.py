@@ -219,11 +219,15 @@ def read(source: ReadSource, header: Header, *,
 
     ``framework`` selects ``"numpy"``, ``"torch"``, ``"jax"``,
     ``"tensorflow"``, or ``"dlpack"``. The last returns a RumiArray
-    implementing the DLPack protocol. ``device="cuda:N"`` or ``device="mps"``
-    decodes into GPU memory that rumi allocates and hands to the framework
-    through DLPack, so it needs a framework other than ``"numpy"``. A CUDA
-    import makes the framework's current stream wait for the read on the
-    device, and the memory returns to rumi in that stream's order.
+    implementing the DLPack protocol.
+
+    ``device`` reads into the memory of a GPU, which it names as PyTorch does.
+    ``"cuda:N"`` is NVIDIA, or AMD once PyTorch for AMD is loaded. ``"xpu:N"``
+    is Intel and needs PyTorch. ``"mps"`` is Apple. Without ``:N`` it is the
+    current device. The result goes through DLPack, so it needs a framework
+    other than ``"numpy"``. NVIDIA reads may still be pending when they return,
+    and the import makes the framework's current stream wait for them. The
+    other reads have finished.
     ``decode_backend="cpu"`` decodes every selected frame on the CPU before
     placing its samples on the GPU. The default ``"auto"`` uses GPU
     decoding for supported frames and CPU decoding for all others. CPU reads
@@ -294,10 +298,9 @@ def read_many(sources: Sequence[ReadSource],
     Reads use rumi's process-wide thread pool. Call ``set_num_threads`` before
     the first parallel read to set its size.
 
-    ``device="cuda:N"`` or ``device="mps"`` returns the batch on that GPU
-    through DLPack, as for ``read``. ``decode_backend="cpu"`` decodes all
-    selected frames on the CPU before placing their samples on the GPU;
-    ``"auto"`` selects per frame.
+    ``device`` returns the batch on that GPU through DLPack, as for ``read``.
+    ``decode_backend="cpu"`` decodes all selected frames on the CPU before
+    placing their samples on the GPU; ``"auto"`` selects per frame.
     """
     backend = _decode_backend_code(decode_backend)
     if isinstance(sources, (str, os.PathLike, bytes, bytearray, memoryview)):

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import atexit
 import os
+import sys
 import threading
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -13,6 +14,9 @@ from ._ffi import _check, ffi, lib
 
 _CUDA = 2
 _METAL = 8
+_ROCM = 10
+_ONEAPI = 14
+_BACKENDS = {_CUDA: "CUDA", _METAL: "Metal", _ROCM: "ROCm", _ONEAPI: "Intel GPU"}
 _BATCH_BYTES = 256 * 1024 * 1024
 
 
@@ -56,6 +60,13 @@ if hasattr(os, "register_at_fork"):
 atexit.register(_close_contexts)
 
 
+def _create(device_type: int, index: int, threads: int, max_bytes: int, out):
+    if device_type == _ONEAPI:
+        return lib.rumi_gpu_create_sycl(
+            ffi.cast("void*", index), threads, max_bytes, out)
+    return lib.rumi_gpu_create(device_type, index, threads, max_bytes, out)
+
+
 @contextmanager
 def _context(device_type: int, index: int):
     key = device_type, index
@@ -65,12 +76,11 @@ def _context(device_type: int, index: int):
         context = _contexts.get(key)
         if context is None:
             if not lib.rumi_gpu_available(device_type):
-                backend = "CUDA" if device_type == _CUDA else "Metal"
-                raise RuntimeError(f"this rumi build has no {backend} support")
+                raise RuntimeError("this rumi build has no "
+                                   f"{_BACKENDS[device_type]} support")
             out = ffi.new("rumi_gpu**")
             threads = get_num_threads()
-            _check(lib.rumi_gpu_create(
-                device_type, index, threads, _BATCH_BYTES, out))
+            _check(_create(device_type, index, threads, _BATCH_BYTES, out))
             context = _Context(out[0], threading.Lock())
             _contexts[key] = context
     with context.lock:
@@ -80,12 +90,17 @@ def _context(device_type: int, index: int):
 
 
 def _device(device: str) -> tuple[int, int]:
+    """Return the device type and the index, or on Intel PyTorch's SYCL queue."""
     if not isinstance(device, str):
         raise TypeError("device must be a string or None")
     name, _, index = device.partition(":")
+    if name in ("cuda", "xpu") and index and not index.isdigit():
+        raise ValueError(f"invalid device {device!r}")
     if name == "cuda":
-        if index and not index.isdigit():
-            raise ValueError(f"invalid device {device!r}")
+        # PyTorch for AMD calls its devices "cuda" too.
+        loaded = sys.modules.get("torch")
+        if loaded is not None and loaded.version.hip:
+            return _ROCM, int(index or loaded.cuda.current_device())
         if index:
             return _CUDA, int(index)
         # Bare "cuda" follows the device a framework made current here.
@@ -97,8 +112,13 @@ def _device(device: str) -> tuple[int, int]:
         if index not in ("", "0"):
             raise ValueError("MPS exposes only device 0")
         return _METAL, 0
+    if name == "xpu":
+        import torch
+
+        stream = torch.xpu.current_stream(int(index) if index else None)
+        return _ONEAPI, stream.sycl_queue
     raise ValueError(
-        "device must be 'cpu', 'cuda', 'cuda:N', or 'mps'")
+        "device must be 'cpu', 'cuda', 'cuda:N', 'mps', 'xpu', or 'xpu:N'")
 
 
 def read_one(source, spec, times, n_times, bands, n_bands,
