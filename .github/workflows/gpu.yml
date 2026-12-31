@@ -1,0 +1,75 @@
+name: GPU
+
+# The private runner-probe repository reads .rumi files into PyTorch on the
+# cards that GeoZL uses.
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'core/include/**'
+      - 'core/src/capi.cpp'
+      - 'core/src/dlpack.cpp'
+      - 'core/src/gpu.cpp'
+      - 'core/src/read.cpp'
+      - 'core/CMakeLists.txt'
+      - 'bindings/python/rumi/_dlpack.py'
+      - 'bindings/python/rumi/_framework.py'
+      - 'bindings/python/rumi/_gpu.py'
+      - 'bindings/python/rumi/_read.py'
+      - 'bindings/python/tests/test_gpu.py'
+      - 'extern/geozl'
+      - '.github/workflows/gpu.yml'
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+concurrency: gpu
+
+jobs:
+  start:
+    runs-on: ubuntu-latest
+    env: &private
+      GH_TOKEN: ${{ secrets.GPU_CI_TOKEN }}
+      API: repos/asterisk-labs-ci/runner-probe/actions
+    outputs:
+      run: ${{ steps.dispatch.outputs.run }}
+    steps:
+      # The run id is in the reply since API version 2026-03-10.
+      - id: dispatch
+        run: |
+          id=$(gh api "$API/workflows/rumi.yml/dispatches" \
+            -H 'X-GitHub-Api-Version: 2026-03-10' \
+            -f ref=main -f "inputs[commit]=$GITHUB_SHA" --jq .workflow_run_id)
+          echo "run=$id" >> "$GITHUB_OUTPUT"
+
+  # Show each private card as a public check.
+  card:
+    needs: start
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { job: t4-linux, name: 'NVIDIA T4 Linux (CUDA)' }
+          - { job: t4-windows, name: 'NVIDIA T4 Windows (CUDA)' }
+          - { job: radeon, name: 'AMD Radeon Linux (ROCm)' }
+    env: *private
+    steps:
+      # Stop too if the private run ends without this job.
+      - env:
+          RUN: ${{ needs.start.outputs.run }}
+          JOB: ${{ matrix.job }}
+        run: |
+          card() {
+            gh api "$API/runs/$RUN/jobs" --jq ".jobs[] | select(.name == \"$JOB\") | $1"
+          }
+          until [ "$(card .status)" = completed ] ||
+            [ "$(gh api "$API/runs/$RUN" --jq .status)" = completed ]; do
+            sleep 30
+          done
+          result=$(card '"\(.conclusion) \(.html_url)"')
+          echo "$result"
+          [[ $result == success* ]]
