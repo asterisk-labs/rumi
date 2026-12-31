@@ -361,8 +361,9 @@ jobs:
         if: matrix.python == '3.12'
         # TensorFlow 2.21 cannot be imported with NumPy 2.6.
         run: python -m pip install 'jax==0.11.2' 'tensorflow==2.21.0' 'numpy<2.6'
+      # The released wheels have GPU support too.
       - name: Build and install rumi
-        run: make python
+        run: make python CMAKE_FLAGS=-DRUMI_BUILD_GPU=ON
       - name: Lint
         if: matrix.python == '3.12'
         run: make lint
