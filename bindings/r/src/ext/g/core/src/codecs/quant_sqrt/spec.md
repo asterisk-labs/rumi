@@ -13,8 +13,8 @@ The stream carries grid indices wherever they fit. A sqrt index is not held down
 by the sample it came from the way a linear one is: `sqrt(x + offset) / step`
 climbs as the bound tightens, so a tight bound on a narrow integer element can
 ask for more levels than the element carries. There the reconstruction, which
-always fits, is stored instead, on the same `step = c / 2` grid, so the levels
-and the bound do not change with the choice. Floating-point input always carries
+always fits, is stored instead, on the same grid, so the levels and the bound do
+not change with the choice. Floating-point input always carries
 indices.
 
 ## Inputs
@@ -71,9 +71,21 @@ output range and to zero when flag bit 0 is set.
 
 ## Cutting the step
 
-For integer input, `step = c / 2`. The resolver refuses grids whose level
-calculation is not reliable, and on any input a step whose square is smaller than
-`DBL_MIN`, which is the check the kernels apply.
+For integer input, `step = c * (1/2 - share)`. The remaining half of the bound
+covers rounding to an integer. `share` reserves room for binary64 rounding.
+When the bound is below one, reconstruction must return the original sample.
+
+    share = min(1/4, 6 * DBL_EPSILON * reach)
+
+`reach` is the smaller of `1 / c^2` and the type's largest value plus `offset`.
+For a signed type, it is at least `offset`, unless `offset` alone would take the
+share past `1/4`. The step depends on the type, so every tile of a product uses the
+same grid.
+
+The resolver rejects a grid if its level calculation is unreliable. It also
+rejects a tile with negative samples when rounding `offset` could exceed the
+bound. For every input type, it rejects a step whose square is below `DBL_MIN`.
+The kernels make the same check.
 
 The floating-point index path subtracts the encoding and output-rounding costs
 from `c`. Let `u = sqrt(maxAbs + offset)` and

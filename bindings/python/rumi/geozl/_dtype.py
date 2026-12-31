@@ -44,6 +44,16 @@ def refuse_masked(array: np.ndarray, advice: str) -> None:
                          f"the mask. {advice}")
 
 
+def contiguous(array: np.ndarray) -> np.ndarray:
+    """Return aligned samples in C order for the kernels.
+
+    An array mapped after a file header can have C order but lack alignment. NumPy
+    asks no alignment of a dtype with fields, so its flag is not enough.
+    """
+    array = np.ascontiguousarray(array)
+    return array.copy() if array.ctypes.data % max(array.itemsize, 1) else array
+
+
 def _holds_arrays(kind: type) -> bool:
     return issubclass(kind, (list, tuple)) or (
         hasattr(kind, "__array__") and not issubclass(kind, np.generic))

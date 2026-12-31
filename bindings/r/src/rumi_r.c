@@ -941,6 +941,7 @@ SEXP rumi_r_epsg_model(SEXP epsg_s) {
 }
 
 SEXP rumi_r_geozl_pack(SEXP x, SEXP dtype_s, SEXP nodata_s);
+SEXP rumi_r_integer64(SEXP x, SEXP name);
 SEXP rumi_r_dtype_sizes(void);
 SEXP rumi_r_geozl_product(SEXP name, SEXP rmse);
 SEXP rumi_r_geozl_chain_check(SEXP chain_s);
@@ -964,6 +965,7 @@ static const R_CallMethodDef calls[] = {
     {"rumi_r_get_checksum_verification",
      (DL_FUNC)&rumi_r_get_checksum_verification, 0},
     {"rumi_r_geozl_pack", (DL_FUNC)&rumi_r_geozl_pack, 3},
+    {"rumi_r_integer64", (DL_FUNC)&rumi_r_integer64, 2},
     {"rumi_r_dtype_sizes", (DL_FUNC)&rumi_r_dtype_sizes, 0},
     {"rumi_r_geozl_product", (DL_FUNC)&rumi_r_geozl_product, 2},
     {"rumi_r_geozl_chain_check", (DL_FUNC)&rumi_r_geozl_chain_check, 1},

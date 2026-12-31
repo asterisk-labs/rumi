@@ -214,6 +214,23 @@ SEXP rumi_r_geozl_pack(SEXP x, SEXP dtype_s, SEXP nodata_s) {
   return out;
 }
 
+// Convert integer64 values to doubles without rounding.
+SEXP rumi_r_integer64(SEXP x, SEXP name) {
+  R_xlen_t n = XLENGTH(x);
+  SEXP out = PROTECT(Rf_allocVector(REALSXP, n));
+  for (R_xlen_t i = 0; i < n; ++i) {
+    int64_t t;
+    memcpy(&t, REAL(x) + i, 8);
+    double v = (double)t;
+    if (v >= 9223372036854775808.0 || (int64_t)v != t)
+      bad("`%s` has more digits than a double holds",
+          CHAR(STRING_ELT(name, 0)));
+    REAL(out)[i] = t == INT64_MIN ? NA_REAL : v;
+  }
+  UNPROTECT(1);
+  return out;
+}
+
 // The bits of a nodata as a sample of a dtype. The core refuses a Nodata on the
 // dtypes whose values GeoZL does not read.
 static uint64_t nodata_bits(const rumi_dtype_info *info, double v) {

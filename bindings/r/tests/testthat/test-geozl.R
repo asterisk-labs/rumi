@@ -145,6 +145,18 @@ test_that("a bit64 integer64 keeps every digit", {
   expect_identical(rumi_geozl_compress(frames$data[[1]], chain), expected)
 })
 
+test_that("Nodata accepts exact integer64 values", {
+  int64 <- function(...) structure(readBin(as.raw(c(...)), "double", endian = "little"),
+                                   class = "integer64")
+  expect_identical(Nodata(int64(0x0f, 0x27, 0, 0, 0, 0, 0, 0)), Nodata(9999))
+  # The bytes of -9999 are a NaN.
+  expect_identical(Nodata(int64(0xf1, 0xd8, rep(0xff, 6))), Nodata(-9999))
+  expect_identical(Nodata(int64(rep(0, 7), 0x80)), Nodata())
+  # 2^53 + 1 and the largest one.
+  expect_error(Nodata(int64(1, 0, 0, 0, 0, 0, 0x20, 0)), "more digits than a double")
+  expect_error(Nodata(int64(rep(0xff, 7), 0x7f)), "more digits than a double")
+})
+
 test_that("a chain is plain data and prints as the code that builds it", {
   chain <- rumi_geozl_chain(Nodata(NA), Planar(axis = 2), openzl$Zigzag(), Pfor())
   expect_identical(chain, rumi_geozl_chain(Nodata(), Planar(), openzl$Zigzag(), Pfor()))

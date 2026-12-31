@@ -12,6 +12,7 @@ option(GEOZL_SANITIZE             "Build with ASan and UBSan, for tests and fuzz
 option(GEOZL_WERROR               "Turn geozl warnings into errors, for CI" OFF)
 option(GEOZL_BUILD_FUZZERS        "Build the libFuzzer harnesses, needs clang and FULL" OFF)
 option(GEOZL_BUILD_WASM           "Build the wasm64 JavaScript module" OFF)
+option(GEOZL_WASM32               "Build that module for wasm32, with OpenZL patched" OFF)
 option(GEOZL_BUILD_GPU            "Build the internal Metal, CUDA, HIP or Vulkan runtime" OFF)
 # Vulkan is opt-in on macOS for MoltenVK. Emscripten uses WebGPU.
 if(APPLE OR EMSCRIPTEN)
@@ -79,10 +80,20 @@ set(CMAKE_CXX_VISIBILITY_PRESET     hidden)
 set(CMAKE_VISIBILITY_INLINES_HIDDEN ON)
 
 # OpenZL requires 64-bit pointers. Its flags are scoped to its subdirectory,
-# so apply the same ABI to GeoZL and the final module here.
+# so apply the same ABI to GeoZL and the final module here. For wasm32
+# GEOZL_OPENZL_DIR has to be a copy with tools/wasm/openzl-32bit.patch, which
+# `make wasm` writes.
 if(EMSCRIPTEN)
-    add_compile_options(-sMEMORY64=1)
-    add_link_options(-sMEMORY64=1 -sWASM_BIGINT=1)
+    add_link_options(-sWASM_BIGINT=1)
+    if(GEOZL_WASM32)
+        set(GEOZL_WASM_NAME geozl32)
+        set(GEOZL_WASM_MEMORY 4GB)
+    else()
+        set(GEOZL_WASM_NAME geozl)
+        set(GEOZL_WASM_MEMORY 16GB)
+        add_compile_options(-sMEMORY64=1)
+        add_link_options(-sMEMORY64=1)
+    endif()
 endif()
 
 # gcc leaves float-cast-overflow out of undefined, see the Makefile.
@@ -353,16 +364,16 @@ if(GEOZL_BUILD_FULL)
             -sWASM=1
             -sALLOW_MEMORY_GROWTH=1
             -sINITIAL_MEMORY=32MB
-            -sMAXIMUM_MEMORY=16GB
+            -sMAXIMUM_MEMORY=${GEOZL_WASM_MEMORY}
             -sSTACK_SIZE=4MB
             -sMODULARIZE=1
             -sEXPORT_ES6=1
             -sEXPORT_NAME=geozlModule
             -sEXPORTED_FUNCTIONS=
-            -sEXPORTED_RUNTIME_METHODS=HEAPU8,HEAPU64,UTF8ToString,geozlWebgpu
+            -sEXPORTED_RUNTIME_METHODS=HEAPU8,HEAPU32,HEAPU64,UTF8ToString,geozlWebgpu
             -sENVIRONMENT=web,worker,node)
         set_target_properties(geozl_wasm_module PROPERTIES
-            OUTPUT_NAME "geozl"
+            OUTPUT_NAME "${GEOZL_WASM_NAME}"
             SUFFIX ".js"
             RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/wasm")
         # The output directory is the npm package, so it also carries the
@@ -382,8 +393,8 @@ if(GEOZL_BUILD_FULL)
             DEPENDS geozl_wasm_module)
 
         install(FILES
-            ${CMAKE_CURRENT_BINARY_DIR}/wasm/geozl.js
-            ${CMAKE_CURRENT_BINARY_DIR}/wasm/geozl.wasm
+            ${CMAKE_CURRENT_BINARY_DIR}/wasm/${GEOZL_WASM_NAME}.js
+            ${CMAKE_CURRENT_BINARY_DIR}/wasm/${GEOZL_WASM_NAME}.wasm
             ${CMAKE_CURRENT_BINARY_DIR}/wasm/geozl_wgsl.js
             ${CMAKE_CURRENT_SOURCE_DIR}/../tools/wasm/js/geozl_api.js
             ${CMAKE_CURRENT_SOURCE_DIR}/../tools/wasm/js/geozl_api.d.ts
@@ -395,6 +406,11 @@ if(GEOZL_BUILD_FULL)
     install(TARGETS geozl ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
                           LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR})
     install(DIRECTORY include/geozl DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
+    # geozl.h includes OpenZL's headers. One found on the system brings its own.
+    if(GEOZL_OPENZL_TARGET STREQUAL "openzl")
+        install(DIRECTORY ${GEOZL_OPENZL_DIR}/include/openzl
+                DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
+    endif()
 
     # libFuzzer harnesses over whole frames. Need clang, and GEOZL_SANITIZE=ON
     # so ASan and UBSan see the decoders. The instrumentation itself is set

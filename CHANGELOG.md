@@ -4,6 +4,16 @@ Notable user-visible changes are recorded here.
 
 ## [Unreleased]
 
+### Changed
+
+- Rumi now builds with GeoZL 0.41.0.
+
+### Fixed
+
+- `QuantSqrt` preserves integers when their error bound is below one.
+- R chains accept bit64 `integer64` numbers and refuse one that a double cannot hold
+  exactly. They used to read another number when bit64 was not loaded.
+
 ## [0.38.0] - 2026-12-30
 
 ### Breaking

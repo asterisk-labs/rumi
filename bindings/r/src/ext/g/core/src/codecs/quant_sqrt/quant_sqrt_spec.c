@@ -27,6 +27,12 @@
 // declared bound.
 #define QSQ_INDEX_TERMS 3.0
 
+// Allow for rounding when finding and rebuilding an integer sample.
+#define QSQ_INT_TERMS (2.0 * QSQ_INDEX_TERMS)
+
+// Cap the rounding charge at one quarter of `c`.
+#define QSQ_INT_SHARE 0.25
+
 int quant_sqrt_spec_refused(const quant_sqrt_spec *sp, char *err,
                             size_t errSize) {
   if (!(sp->k > 0.0) || !isfinite(sp->k))
@@ -96,11 +102,29 @@ int quant_sqrt_resolve(const quant_sqrt_spec *sp, int dtype,
     // Half the budget to the grid and half to rounding the level to a whole
     // number, which meet exactly at sqrt(x+offset) = 1/(2*step).
     //
+    // A bound below one requires the original integer. Leave room in the grid
+    // for rounding where the bound reaches one and near negative samples. Past
+    // the cap the check below refuses those negative samples instead.
+    //
     // Nothing here reads the raster, on purpose. Two tiles of one product have to
     // land on the same grid or the same value encodes differently in each.
-    out->step = 0.5 * c;
+    const double ulp = QSQ_INT_TERMS * DBL_EPSILON;
+    double reach = fmin(1.0 / (c * c), quant_sqrt_value_hi(dtype) + offset);
+    if (dtype >= QSQ_I8 && ulp * offset <= QSQ_INT_SHARE)
+      reach = fmax(reach, offset);
+    out->step = (0.5 - fmin(ulp * reach, QSQ_INT_SHARE)) * c;
     if (!quant_sqrt_params_ok(out, dtype))
       return geozl_fail(err, errSize, "a max_error of %g is too small", sp->k);
+
+    // Reject a grid if rounding can exceed the bound at the lowest sample.
+    const double loBound = c * sqrt(sc->lo + offset);
+    if (sc->anyNegative &&
+        ulp * offset > fmax(QSQ_INT_SHARE, 0.5 * (loBound - 1.0)))
+      return geozl_fail(
+          err, errSize,
+          "a max_error of %g is finer than samples of this type between %g and "
+          "%g can hold",
+          sp->k, sc->lo, sc->hi);
 
     // Refuse grids whose index arithmetic cannot resolve every level.
     const double levels = 0.5 / (QSQ_INDEX_TERMS * DBL_EPSILON);

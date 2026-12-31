@@ -42,8 +42,7 @@ ZL_Report DI_geozl_pfor(ZL_Decoder *dictx, const ZL_Input *ins[]) {
   }
 
   // Reject an impossible element count before allocating its output.
-  if (srcSize == 0 || srcSize > SIZE_MAX / GEOZL_PFOR_MAX_ELTS_PER_BYTE ||
-      nbElts > (uint64_t)srcSize * GEOZL_PFOR_MAX_ELTS_PER_BYTE)
+  if ((nbElts - 1) / GEOZL_PFOR_MAX_ELTS_PER_BYTE >= srcSize)
     ZL_ERR(corruption, "%llu elements cannot fit %zu payload bytes",
            (unsigned long long)nbElts, srcSize);
   if (nbElts > (uint64_t)(SIZE_MAX / eltWidth))

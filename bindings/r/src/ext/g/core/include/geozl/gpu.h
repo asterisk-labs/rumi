@@ -97,8 +97,8 @@ GEOZL_API void geozl_gpu_destroy(GeozlGpu *gpu);
 // single-chunk pfor and planar_zigzag_pfor frames with 1- or 2-byte
 // elements can decode on the device. So can single-chunk lanes frames
 // with 1-, 2- or 4-byte elements and wavelet frames, whose elements have 2.
-// Others decode into host staging. Copies may address at most 2^32 samples
-// in each frame and the target. An earlier CUDA or HIP failure takes
+// Others decode into host staging. Copies must address fewer than 2^32
+// samples in each frame and in the target. An earlier CUDA or HIP failure takes
 // precedence.
 //
 // forceHost is NULL for automatic routing, or frameCount bytes. A nonzero byte

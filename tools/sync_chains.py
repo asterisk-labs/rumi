@@ -69,6 +69,8 @@ COPIES = [
         (r"each geozl_codec of geozl/chain\.h", "each rumi_geozl_codec"),
         (r"\.Call\(geozl_r_product,", ".rumi_call(rumi_r_geozl_product,"),
         (r"\.Call\(geozl_r_chain_check,", ".rumi_call(rumi_r_geozl_chain_check,"),
+        (r"  int64 <- \.codes(?s:.*?)call\. = FALSE\)\)\n",
+         "  .rumi_call(rumi_r_integer64, value, name)\n"),
         (r'"geozl_chain\(%s\)"', '"rumi_geozl_chain(%s)"'),
         (r"\[geozl_profile\(\)\] tries the usual chains\n#' on a tile\.",
          "`geozl_profile()` in the geozl\n#' package tries the usual chains on a tile."),
