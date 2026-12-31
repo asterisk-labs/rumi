@@ -187,8 +187,9 @@ cmake --build core/build-asan && ctest --test-dir core/build-asan --output-on-fa
   metadata against the tag, build `librumi` with GPU reads for linux-x86_64, linux-aarch64,
   macos-arm64 and windows-x86_64, build, repair and test wheels, read a remote fixture
   without a CA override on Python 3.11 to 3.15, check wheel tags, then create the GitHub
-  Release and publish to PyPI and npm. The `julia` job waits for AsteriskRegistry to
-  register the Julia version.
+  Release and publish to PyPI and npm. For stable releases, the `julia` job uses
+  `JULIA_REGISTRY_TOKEN` to start AsteriskRegistry's Register workflow and waits for the Julia
+  version.
 - Release steps: bump `VERSION`; add `## [X.Y.Z] - YYYY-MM-DD` and its compare link to
   `CHANGELOG.md`; update `This skill describes **rumi X.Y.Z**` in `SKILL.md`; run
   `python tools/check_release.py`; commit (`Prepare Rumi X.Y.Z`), tag `vX.Y.Z` and push the

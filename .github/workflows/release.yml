@@ -780,15 +780,19 @@ jobs:
     needs: [validate, gh-release]
     if: startsWith(github.ref, 'refs/tags/v') && !contains(github.ref, '-')
     runs-on: ubuntu-24.04
-    timeout-minutes: 100
+    timeout-minutes: 40
     permissions: {}
     steps:
+      - name: Start the Register workflow
+        env:
+          GH_TOKEN: ${{ secrets.JULIA_REGISTRY_TOKEN }}
+        run: gh workflow run register.yml --repo asterisk-labs/AsteriskRegistry --ref main
       - name: Wait for registry version
         env:
           VERSION: ${{ needs.validate.outputs.version }}
           VERSIONS: https://raw.githubusercontent.com/asterisk-labs/AsteriskRegistry/main/R/Rumi/Versions.toml
         run: |
-          for _ in {1..90}; do
+          for _ in {1..30}; do
             if curl -fsS "$VERSIONS" | grep -qF "[\"$VERSION\"]"; then exit 0; fi
             sleep 60
           done
