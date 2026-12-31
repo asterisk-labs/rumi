@@ -56,7 +56,7 @@ needs.
 |----------|---------|------|------|
 | Python | `pip install rumi-eo` | full API, GeoZL compression and GPU reads | [README](bindings/python/README.md) |
 | R | `install.packages("rumi", repos = "https://asterisk-labs.r-universe.dev")` | read and write | [README](bindings/r/README.md) |
-| Julia | `Pkg.Registry.add(url="https://github.com/asterisk-labs/AsteriskRegistry"); Pkg.add("Rumi")` | read and write | [README](bindings/julia/README.md) |
+| Julia | `Pkg.Registry.add("General"); Pkg.Registry.add(url="https://github.com/asterisk-labs/AsteriskRegistry"); Pkg.add("Rumi")` | read and write | [README](bindings/julia/README.md) |
 | JavaScript | `npm install @asterisk-labs/rumi` | read | [README](bindings/javascript/README.md) |
 
 | Platform | Python package | GPU decode |
