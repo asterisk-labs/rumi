@@ -375,3 +375,42 @@ jobs:
         env:
           JAX_ENABLE_X64: 'true'
         run: make py-test PYTEST_ARGS='-k jax_integration'
+
+  # GitHub's Macs have a virtual GPU, so the tests read into PyTorch with Metal.
+  python-macos:
+    name: Python 3.12 (macOS)
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: true
+          persist-credentials: false
+      - name: Init OpenZL dependencies
+        run: |
+          git -C extern/geozl submodule update --init extern/openzl
+          git -C extern/geozl/extern/openzl submodule update --init deps/zstd deps/lz4
+      - uses: mamba-org/setup-micromamba@f457c30a868e4760d3a6fcea5f25dc655b8edf39 # v3.2.1
+        with:
+          environment-name: python
+          create-args: >-
+            python=3.12
+            cmake
+            ninja
+            libcurl=8.22.0
+            openssl=3.6.4
+      - name: Install the test dependencies
+        shell: bash -el {0}
+        run: python -m pip install numpy cffi pytest pyproj 'torch==2.11.*'
+      - name: Build rumi with Metal and run the Python suite
+        shell: bash -el {0}
+        run: |
+          make python CMAKE_FLAGS="-DRUMI_BUILD_GPU=ON \
+            -DCURL_ROOT=$CONDA_PREFIX -DOPENSSL_ROOT_DIR=$CONDA_PREFIX"
+          python - <<'PY'
+          import torch
+          from rumi._ffi import lib
+          assert torch.backends.mps.is_available()
+          assert lib.rumi_gpu_available(lib.RUMI_DEVICE_METAL)
+          PY
+          make py-test
