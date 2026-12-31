@@ -8,8 +8,8 @@ npm run playground
 ```
 
 The server uses the GeoZL WebAssembly package installed from npm. For local
-GeoZL development, `GEOZL_WASM_DIR` can point to a directory containing
-`geozl_api.js`, `geozl.js` and `geozl.wasm`.
+GeoZL development, set `GEOZL_WASM_DIR` to the `core/build-wasm/wasm` directory of
+the GeoZL checkout, where `make wasm` writes the package.
 
 Open `http://127.0.0.1:4321/`. Paste a public `.rumi` URL or drop a local file.
 The viewer reads band descriptions, time coordinates, frame layout, tile grid and

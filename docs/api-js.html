@@ -64,7 +64,7 @@
     <article class="content">
       <h1>JavaScript</h1>
       <ul class="facts">
-        <li>Package <code>@asterisk-labs/rumi</code> on <a href="https://www.npmjs.com/package/@asterisk-labs/rumi" rel="noopener noreferrer">npm</a>, for browsers and Node.js 24 or newer.</li>
+        <li>Package <code>@asterisk-labs/rumi</code> on <a href="https://www.npmjs.com/package/@asterisk-labs/rumi" rel="noopener noreferrer">npm</a>, for browsers and Node.js 22 or newer.</li>
       </ul>
       <aside class="series" aria-label="Section">
         <p class="series-title">API, in 6 pages</p>
@@ -81,7 +81,7 @@
 
       <h2 class="part" id="install">Install</h2>
 <pre><code class="language-sh">npm install @asterisk-labs/rumi</code></pre>
-      <p>The package is an ES module and installs <code>@asterisk-labs/geozl</code> as its decoder. GeoZL uses wasm64, so decoding needs WebAssembly Memory64. Use Node.js 24 or newer, or a browser with Memory64 support. TypeScript declarations ship in <code>index.d.ts</code>.</p>
+      <p>The package is an ES module and installs <code>@asterisk-labs/geozl</code> as its decoder. It runs in browsers and in Node.js 22 or newer. GeoZL has a module for runtimes with WebAssembly Memory64 and another for the rest, such as Safari and Node.js 22, and loads the one that runs. Without Memory64, each decoded frame must be smaller than 512 MiB. TypeScript declarations ship in <code>index.d.ts</code>.</p>
 <pre><code class="language-ts">import {openRumi} from '@asterisk-labs/rumi';
 
 const dataset = await openRumi('https://example.com/cube.rumi');
@@ -100,7 +100,7 @@ dataset.info().time;   // POSIX seconds as bigint</code></pre>
       <p>Reads and checks the file header, the directory and the trailer, then resolves to a <a href="#RumiDataset"><code>RumiDataset</code></a>. It takes three reads and fetches no frame. Anything but a complete <code>.rumi</code> file is refused. GeoZL loads on the first <code>read</code>, and a failed load is tried again on the next one. Datasets opened without <code>geozl</code> options share one GeoZL module.</p>
       <table class="spec">
         <tr><th>decoder</th><td>A <a href="#Decoder"><code>Decoder</code></a> to use instead of GeoZL.</td></tr>
-        <tr><th>geozl</th><td>Options for GeoZL's <a href="https://asterisk.coop/geozl/api-js.html#createGeoZL" rel="noopener noreferrer"><code>createGeoZL</code></a>, such as <code>wasmUrl</code> and <code>locateFile</code>.</td></tr>
+        <tr><th>geozl</th><td>Options for GeoZL's <a href="https://asterisk.coop/geozl/api-js.html#createGeoZL" rel="noopener noreferrer"><code>createGeoZL</code></a>, such as <code>wasmUrl</code>, <code>wasm32Url</code> and <code>locateFile</code>.</td></tr>
         <tr><th>maxFrameBytes</th><td>Refuse a file whose largest decoded frame is bigger than this. Defaults to 1 GiB.</td></tr>
         <tr><th>maxMetadataBytes</th><td>Refuse a directory, frame index or trailer bigger than this. Defaults to 64 MiB.</td></tr>
         <tr><th>maxOutputBytes</th><td>Refuse a <code>read</code> whose result is bigger than this. Defaults to 1 GiB.</td></tr>
@@ -109,7 +109,9 @@ dataset.info().time;   // POSIX seconds as bigint</code></pre>
         <tr><th>signal</th><td>An <code>AbortSignal</code> passed to every range request of a URL source.</td></tr>
       </table>
       <p>Each limit must be a positive safe integer.</p>
-<pre><code class="language-ts">const dataset = await openRumi(file, {geozl: {wasmUrl: '/static/geozl.wasm'}});</code></pre>
+<pre><code class="language-ts">const dataset = await openRumi(file, {geozl: {
+  wasmUrl: '/static/geozl.wasm', wasm32Url: '/static/geozl32.wasm',
+}});</code></pre>
 
       <h3 id="RumiSource">RumiSource</h3>
 <pre><code class="sig language-ts">type RumiSource = ArrayBuffer | SharedArrayBuffer | ArrayBufferView | Blob | string | URL | {

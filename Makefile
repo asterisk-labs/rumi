@@ -131,15 +131,15 @@ py-test: python geozl-python
 test: py-test js-test
 
 js-install:
-	@command -v node >/dev/null || { echo "missing Node.js 24 or newer"; exit 1; }
-	@node -e 'const major = Number(process.versions.node.split(".")[0]); process.exit(major >= 24 ? 0 : 1)' \
-	  || { echo "Node.js 24 or newer is required"; exit 1; }
+	@command -v node >/dev/null || { echo "missing Node.js 22 or newer"; exit 1; }
+	@node -e 'const major = Number(process.versions.node.split(".")[0]); process.exit(major >= 22 ? 0 : 1)' \
+	  || { echo "Node.js 22 or newer is required"; exit 1; }
 	cd $(JS_DIR) && npm ci --ignore-scripts --no-audit --no-fund
 
 js-test:
-	@command -v node >/dev/null || { echo "missing Node.js 24 or newer"; exit 1; }
-	@node -e 'const major = Number(process.versions.node.split(".")[0]); process.exit(major >= 24 ? 0 : 1)' \
-	  || { echo "Node.js 24 or newer is required"; exit 1; }
+	@command -v node >/dev/null || { echo "missing Node.js 22 or newer"; exit 1; }
+	@node -e 'const major = Number(process.versions.node.split(".")[0]); process.exit(major >= 22 ? 0 : 1)' \
+	  || { echo "Node.js 22 or newer is required"; exit 1; }
 	cd $(JS_DIR) && npm test
 
 playground:

@@ -4,6 +4,11 @@ Notable user-visible changes are recorded here.
 
 ## [Unreleased]
 
+### Added
+
+- The JavaScript reader now runs in Safari and Node.js 22. Without WebAssembly
+  Memory64, each decoded frame must be smaller than 512 MiB.
+
 ### Changed
 
 - Rumi now builds with GeoZL 0.41.0.

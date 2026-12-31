@@ -68,7 +68,9 @@ export interface ParsedHeader {
 export interface OpenOptions {
   decoder?: Decoder;
   geozl?: {
+    memory64?: boolean;
     wasmUrl?: string | URL;
+    wasm32Url?: string | URL;
     locateFile?: (path: string, prefix?: string) => string | URL;
     [option: string]: unknown;
   };

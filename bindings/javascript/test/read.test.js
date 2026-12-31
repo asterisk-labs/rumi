@@ -472,6 +472,23 @@ test("decodes a Rumi fixture with the GeoZL npm package", async () => {
   assert.deepEqual([...result.data], [0, 1, 2, 100, 101, 102]);
 });
 
+test("decodes without Memory64", async () => {
+  const bytes = await readFile(new URL("../../r/tests/testthat/fixtures/binding.rumi", import.meta.url));
+  const files = [];
+  const dataset = await openRumi(bytes, {
+    geozl: {
+      memory64: false,
+      locateFile(name, prefix) {
+        files.push(name);
+        return `${prefix}${name}`;
+      },
+    },
+  });
+  const result = await dataset.read({ time: [0], bands: [0], window: [0, 0, 2, 3] });
+  assert.deepEqual(files, ["geozl32.wasm"]);
+  assert.deepEqual([...result.data], [0, 1, 2, 100, 101, 102]);
+});
+
 test("loads the default decoder only when a read needs it", async () => {
   const fixture = makeFileRumi({ times: 1, frameUnit: 0 });
   let loads = 0;
@@ -490,14 +507,14 @@ test("loads the default decoder only when a read needs it", async () => {
 
 test("retries a failed default decoder load", async () => {
   const bytes = await readFile(new URL("../../r/tests/testthat/fixtures/binding.rumi", import.meta.url));
-  const wasm = new URL("../node_modules/@asterisk-labs/geozl/geozl.wasm", import.meta.url).href;
+  const geozl = new URL("../node_modules/@asterisk-labs/geozl/", import.meta.url);
   let loads = 0;
   const dataset = await openRumi(bytes, {
     geozl: {
       printErr() {},
-      locateFile() {
+      locateFile(name) {
         loads += 1;
-        return loads === 1 ? "file:///missing-geozl.wasm" : wasm;
+        return loads === 1 ? "file:///missing-geozl.wasm" : new URL(name, geozl);
       },
     },
   });

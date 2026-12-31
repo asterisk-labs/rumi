@@ -4,8 +4,10 @@ This package reads Rumi Image and Cube files in browsers and Node.js. It parses
 the file directory and trailer, requests only the needed byte ranges, and decodes
 each frame with the GeoZL WebAssembly package.
 
-GeoZL uses wasm64, so decoding requires WebAssembly Memory64. Use Node.js 24 or
-newer, or a browser with Memory64 support.
+It runs in browsers and in Node.js 22 or newer. GeoZL has a module for runtimes with
+WebAssembly Memory64 and another for the rest, such as Safari and Node.js 22, and
+loads the one that runs. Without Memory64, each decoded frame must be smaller than
+512 MiB.
 
 ```js
 import { openRumi } from "@asterisk-labs/rumi";
