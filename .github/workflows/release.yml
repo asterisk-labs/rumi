@@ -774,3 +774,23 @@ jobs:
               ;;
           esac
           npm publish ./npm-dist/*.tgz --access public --tag "$tag"
+
+  julia:
+    name: Julia registry
+    needs: [validate, gh-release]
+    if: startsWith(github.ref, 'refs/tags/v') && !contains(github.ref, '-')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 100
+    permissions: {}
+    steps:
+      - name: Wait for registry version
+        env:
+          VERSION: ${{ needs.validate.outputs.version }}
+          VERSIONS: https://raw.githubusercontent.com/asterisk-labs/AsteriskRegistry/main/R/Rumi/Versions.toml
+        run: |
+          for _ in {1..90}; do
+            if curl -fsS "$VERSIONS" | grep -qF "[\"$VERSION\"]"; then exit 0; fi
+            sleep 60
+          done
+          echo "::error::Rumi $VERSION is missing from AsteriskRegistry. Check the Register workflow."
+          exit 1
