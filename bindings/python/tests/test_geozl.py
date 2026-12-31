@@ -232,6 +232,14 @@ def test_masked_samples_are_refused():
     assert compress(tile.filled(0), chain(Nodata(0), openzl.Zstd()))
 
 
+def test_an_unaligned_tile_is_compressed():
+    tile = _counts()
+    odd = np.frombuffer(b"x" + tile.tobytes(), tile.dtype, offset=1).reshape(tile.shape)
+    assert not odd.flags.aligned
+    lossless = chain(Planar(), openzl.Zigzag(), Pfor())
+    assert compress(odd, lossless) == compress(tile, lossless)
+
+
 def test_a_bool_tile_holds_only_zero_and_one():
     flags = np.frombuffer(bytes([0, 1, 1, 0] * 4), dtype=bool).reshape(4, 4)
     assert compress(flags, chain(Categorical()))

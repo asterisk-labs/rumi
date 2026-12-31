@@ -5,7 +5,6 @@ and the same bytes. ``profile``, which tries chains on a tile, and ``decompress`
 are only in that package.
 """
 
-import numpy as np
 from numpy.typing import ArrayLike
 
 from .. import _dtype as _rumi_dtype
@@ -33,7 +32,7 @@ from ._chain_codecs import (
     Wavelet,
     WpStatic,
 )
-from ._dtype import dtype_code, refuse_object, unmasked_array
+from ._dtype import contiguous, dtype_code, refuse_object, unmasked_array
 
 __all__ = [
     "chain", "compress", "Chain",
@@ -53,7 +52,7 @@ def compress(tile: ArrayLike, chain: Chain) -> bytes:
     """
     if not isinstance(chain, Chain):
         raise TypeError(f"chain must come from rumi.geozl.chain, got {chain!r}")
-    arr = np.ascontiguousarray(unmasked_array(
+    arr = contiguous(unmasked_array(
         tile, "Fill them with tile.filled(value) and put Nodata(value) in the chain"))
     refuse_object(arr.dtype)
     if not arr.dtype.isnative:

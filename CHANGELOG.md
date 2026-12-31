@@ -11,6 +11,8 @@ Notable user-visible changes are recorded here.
 ### Fixed
 
 - `QuantSqrt` preserves integers when their error bound is below one.
+- In Python, `rumi.geozl.compress` accepts tiles with unaligned memory, such as an array
+  mapped after a file header.
 - R chains accept bit64 `integer64` numbers and refuse one that a double cannot hold
   exactly. They used to read another number when bit64 was not loaded.
 
